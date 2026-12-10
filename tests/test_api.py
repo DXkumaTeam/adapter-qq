@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from typing import Any
@@ -41,6 +41,7 @@ from nonebot.adapters.qq.models import (
     Panel,
     PanelItem,
     PanelRecord,
+    SetMemberMuteState,
     SubMenuItem,
 )
 
@@ -560,7 +561,7 @@ async def test_join_approval_strategy_list_and_whitelist():
     )
 
     result = await bot.get_join_approval_strategies(limit=10)
-    assert adapter.requests[-1].url.query["limit"] == "10"
+    assert adapter.requests[-1].json["limit"] == 10
     assert result.strategies[0].strategy_id == "STRATEGY"
 
     adapter.response_content = {
@@ -1435,3 +1436,53 @@ async def test_batch_remove_group_members_limit():
         await bot.batch_remove_group_members(
             group_openid="GROUP", member_openids=["U"] * 21
         )
+
+
+@pytest.mark.asyncio
+async def test_more_group_and_guild_limits():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="最多 20"):
+        await bot.set_group_members_mute(
+            group_id="GROUP",
+            members=[
+                SetMemberMuteState(op="add", member_openid=str(i)) for i in range(21)
+            ],
+        )
+
+    with pytest.raises(ValueError, match="30 天"):
+        await bot.set_group_members_mute(
+            group_id="GROUP",
+            members=[
+                SetMemberMuteState(
+                    op="add",
+                    member_openid="U",
+                    mute_expire_at=datetime.now(timezone.utc) + timedelta(days=31),
+                )
+            ],
+        )
+
+    with pytest.raises(ValueError, match="1-20"):
+        await bot.post_group_member_blacklist(
+            group_openid="GROUP", op="add", member_openids=["U"] * 21
+        )
+
+    with pytest.raises(ValueError, match="1-50"):
+        await bot.get_join_approval_strategies(limit=51)
+
+    with pytest.raises(ValueError, match="1-100"):
+        await bot.guilds(limit=101)
+
+    with pytest.raises(ValueError, match="1-400"):
+        await bot.get_members(guild_id="GUILD", limit=401)
+
+
+@pytest.mark.asyncio
+async def test_join_request_list_uses_json_body():
+    bot, adapter = create_bot({"list": [], "next_cursor": ""})
+
+    await bot.get_group_join_request_list(group_id="GROUP", limit=10)
+
+    request = adapter.requests[-1]
+    assert request.json == {"limit": 10}
+    assert not request.url.query

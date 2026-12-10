@@ -1335,6 +1335,8 @@ class Bot(BaseBot):
         after: str | None = None,
         limit: float | None = None,
     ) -> list[Guild]:
+        if limit is not None and not 1 <= limit <= 100:
+            raise ValueError("limit 必须为 1-100")
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath("users", "@me", "guilds"),
@@ -1590,6 +1592,8 @@ class Bot(BaseBot):
         after: str | None = None,
         limit: float | None = None,
     ) -> list[Member]:
+        if limit is not None and not 1 <= limit <= 400:
+            raise ValueError("limit 必须为 1-400")
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath("guilds", guild_id, "members"),
@@ -3308,6 +3312,18 @@ class Bot(BaseBot):
     async def set_group_members_mute(
         self, *, group_id: str, members: list[SetMemberMuteState]
     ) -> None:
+        if len(members) > 20:
+            raise ValueError("members 单次最多 20 个")
+        now = datetime.now(timezone.utc)
+        for member in members:
+            if not isinstance(member.mute_expire_at, str):
+                continue
+            try:
+                expire_at = datetime.fromisoformat(member.mute_expire_at)
+            except ValueError:
+                continue
+            if expire_at - now > timedelta(days=30):
+                raise ValueError("禁言时长最多 30 天")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath(
@@ -3332,7 +3348,7 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "v2", "groups", group_id, "join_request_list"
             ),
-            params=exclude_none({"cursor": cursor, "limit": limit}),
+            json=exclude_none({"cursor": cursor, "limit": limit}),
         )
         return type_validate_python(JoinRequestListReturn, await self._request(request))
 
@@ -3371,12 +3387,14 @@ class Bot(BaseBot):
         cursor: str | None = None,
         limit: int | None = None,
     ) -> JoinApprovalStrategyListReturn:
+        if limit is not None and not 1 <= limit <= 50:
+            raise ValueError("limit 必须为 1-50")
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(
                 "v2", "groups", "join_approval_strategy"
             ),
-            params=exclude_none({"cursor": cursor, "limit": limit}),
+            json=exclude_none({"cursor": cursor, "limit": limit}),
         )
         return type_validate_python(
             JoinApprovalStrategyListReturn, await self._request(request)
@@ -3578,6 +3596,8 @@ class Bot(BaseBot):
         op: Literal["add", "del"],
         member_openids: list[str],
     ) -> MemberBlacklistOpReturn:
+        if not 1 <= len(member_openids) <= 20:
+            raise ValueError("member_openids 必须为 1-20 个")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath(
