@@ -3,8 +3,11 @@ import pytest
 from nonebot.adapters.qq import Bot, Message, MessageSegment
 from nonebot.adapters.qq.exception import MessageSegmentConflict
 from nonebot.adapters.qq.models import (
+    InputNotify,
     MessageActionButton,
     MessageArk,
+    MessageCard,
+    MessageCardContent,
     MessageEmbed,
     MessageKeyboard,
     MessageMarkdown,
@@ -327,3 +330,53 @@ def test_merge_preserves_unrelated_segments():
 
     assert [seg.type for seg in result] == ["markdown", "keyboard"]
     assert result[0].data["markdown"].content == 'hi<qqbot-at-user id="1" />'
+
+
+def _card_segment() -> MessageSegment:
+    return MessageSegment.card(
+        MessageCard(
+            type="tuwen",
+            content=MessageCardContent(
+                title="标题",
+                description="描述",
+                url="https://example.com",
+                pic_url="https://example.com/a.png",
+            ),
+        )
+    )
+
+
+def test_card_alone_is_allowed():
+    for is_group in (False, True):
+        Bot._resolve_message_conflicts(Message(_card_segment()), is_group=is_group)
+
+
+def test_card_with_text_conflict():
+    message = Message(_card_segment()) + MessageSegment.text("hi")
+    with pytest.raises(MessageSegmentConflict):
+        Bot._resolve_message_conflicts(message, is_group=False)
+
+
+def test_card_with_markdown_conflict():
+    message = Message(_card_segment()) + MessageSegment.markdown("hi")
+    with pytest.raises(MessageSegmentConflict):
+        Bot._resolve_message_conflicts(message, is_group=True)
+
+
+def test_input_notify_alone_is_allowed_in_c2c():
+    message = Message(MessageSegment.input_notify(InputNotify()))
+    Bot._resolve_message_conflicts(message, is_group=False)
+
+
+def test_input_notify_with_text_conflict():
+    message = Message(MessageSegment.input_notify(InputNotify())) + MessageSegment.text(
+        "hi"
+    )
+    with pytest.raises(MessageSegmentConflict):
+        Bot._resolve_message_conflicts(message, is_group=False)
+
+
+def test_input_notify_is_unsupported_in_group():
+    message = Message(MessageSegment.input_notify(InputNotify()))
+    with pytest.raises(MessageSegmentConflict):
+        Bot._resolve_message_conflicts(message, is_group=True)

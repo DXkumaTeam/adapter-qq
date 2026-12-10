@@ -73,6 +73,26 @@ class MessageMarkdown(BaseModel):
     custom_template_id: str | None = None
     params: list[MessageMarkdownParams] | None = None
     content: str | None = None
+    force_verify_image_resource: bool | None = None
+
+
+# Message Card (image-text card)
+class MessageCardContent(BaseModel):
+    title: str
+    description: str
+    url: str
+    pic_url: str
+
+
+class MessageCard(BaseModel):
+    type: Literal["tuwen"]
+    content: MessageCardContent
+
+
+# Typing state
+class InputNotify(BaseModel):
+    input_type: Literal[1] = 1
+    input_second: int | None = None
 
 
 # Message Keyboard
@@ -179,12 +199,15 @@ __all__ = [
     "ButtonInteractionData",
     "InlineKeyboard",
     "InlineKeyboardRow",
+    "InputNotify",
     "MessageArk",
     "MessageArkKv",
     "MessageArkObj",
     "MessageArkObjKv",
     "MessageAttachment",
     "MessageAudited",
+    "MessageCard",
+    "MessageCardContent",
     "MessageEmbed",
     "MessageEmbedField",
     "MessageEmbedThumbnail",
