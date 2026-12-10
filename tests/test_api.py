@@ -99,3 +99,62 @@ def test_channel_parses_string_permissions():
     )
 
     assert channel.permissions == "0"
+
+
+@pytest.mark.asyncio
+async def test_get_user_info():
+    bot, adapter = create_bot(
+        {
+            "username": "user",
+            "avatar": "https://example.com/a.png",
+            "allow_proactive_msg": True,
+        }
+    )
+
+    info = await bot.get_user_info(user_openid="USER")
+
+    assert adapter.requests[-1].url.path == "/v2/users/USER/info"
+    assert info.username == "user"
+    assert info.allow_proactive_msg is True
+
+
+@pytest.mark.asyncio
+async def test_post_stream_messages():
+    bot, adapter = create_bot({"id": "STREAM", "remain_msg_len": 100})
+
+    result = await bot.post_stream_messages(
+        openid="USER",
+        content_raw="hello",
+        index=0,
+        input_state=1,
+        content_type="markdown",
+        input_mode="replace",
+        msg_id="MSG",
+        msg_seq=1,
+    )
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/v2/users/USER/stream_messages"
+    assert request.json == {
+        "input_mode": "replace",
+        "input_state": 1,
+        "index": 0,
+        "content_type": "markdown",
+        "content_raw": "hello",
+        "msg_id": "MSG",
+        "msg_seq": 1,
+    }
+    assert result.id == "STREAM"
+    assert result.remain_msg_len == 100
+
+
+@pytest.mark.asyncio
+async def test_generate_url_link():
+    bot, adapter = create_bot({"data": {"url": "https://example.com/link"}})
+
+    result = await bot.generate_url_link(callback_data="cb")
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/v2/generate_url_link"
+    assert request.json == {"callback_data": "cb"}
+    assert result.data.url == "https://example.com/link"

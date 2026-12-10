@@ -113,6 +113,28 @@ class PostC2CMessagesReturn(BaseModel):
     ext_info: MessageExtInfo | None = None
 
 
+class PostStreamMessagesReturn(BaseModel):
+    id: str | None = None
+    timestamp: datetime | None = None
+    ext_info: MessageExtInfo | None = None
+    remain_msg_len: int | None = None
+
+
+class UserInfoReturn(BaseModel):
+    union_openid: str | None = None
+    username: str | None = None
+    avatar: str | None = None
+    allow_proactive_msg: bool = False
+
+
+class GenerateUrlLinkData(BaseModel):
+    url: str
+
+
+class GenerateUrlLinkReturn(BaseModel):
+    data: GenerateUrlLinkData
+
+
 class PostGroupMessagesReturn(BaseModel):
     id: str | None = None
     timestamp: datetime | None = None
@@ -358,6 +380,8 @@ __all__ = [
     "BatchRemoveMembersReturn",
     "BlacklistUser",
     "FriendAuthor",
+    "GenerateUrlLinkData",
+    "GenerateUrlLinkReturn",
     "GlobalMuteRule",
     "GroupBotStateReturn",
     "GroupInfoReturn",
@@ -389,6 +413,7 @@ __all__ = [
     "PostGroupFilesReturn",
     "PostGroupMembersReturn",
     "PostGroupMessagesReturn",
+    "PostStreamMessagesReturn",
     "PromptAction",
     "PromptButton",
     "PromptContent",
@@ -399,6 +424,7 @@ __all__ = [
     "QQReplyMessage",
     "ReviewQA",
     "SetMemberMuteState",
+    "UserInfoReturn",
     "UserQQMessage",
     "VerifyInfo",
 ]
