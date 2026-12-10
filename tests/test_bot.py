@@ -56,22 +56,24 @@ def test_template_markdown_with_another_markdown_conflict():
 
 
 def test_ark_with_markdown_conflict():
-    message = MessageSegment.ark(MessageArk(template_id=1)) + MessageSegment.markdown(
-        "a"
-    )
+    message = MessageSegment.ark(
+        MessageArk(template_id=1, kv=[])
+    ) + MessageSegment.markdown("a")
     with pytest.raises(MessageSegmentConflict):
         Bot._resolve_message_conflicts(message, is_group=False)
 
 
 def test_ark_with_text_conflict():
-    message = MessageSegment.ark(MessageArk(template_id=1)) + MessageSegment.text("hi")
+    message = MessageSegment.ark(
+        MessageArk(template_id=1, kv=[])
+    ) + MessageSegment.text("hi")
     with pytest.raises(MessageSegmentConflict):
         Bot._resolve_message_conflicts(message, is_group=True)
 
 
 def test_ark_with_mention_conflict():
     message = MessageSegment.ark(
-        MessageArk(template_id=1)
+        MessageArk(template_id=1, kv=[])
     ) + MessageSegment.mention_user("1")
     with pytest.raises(MessageSegmentConflict):
         Bot._resolve_message_conflicts(message, is_group=True)
@@ -87,7 +89,7 @@ def test_media_with_markdown_conflict():
 
 def test_media_with_ark_conflict():
     message = MessageSegment.image("https://example.com/a.png") + MessageSegment.ark(
-        MessageArk(template_id=1)
+        MessageArk(template_id=1, kv=[])
     )
     with pytest.raises(MessageSegmentConflict):
         Bot._resolve_message_conflicts(message, is_group=True)
@@ -119,8 +121,8 @@ def test_multiple_media_segments_conflict():
 
 def test_multiple_ark_segments_conflict():
     # 不涉及 markdown/text，单独测 ark 自己的 [-1] 静默丢弃
-    message = MessageSegment.ark(MessageArk(template_id=1)) + MessageSegment.ark(
-        MessageArk(template_id=2)
+    message = MessageSegment.ark(MessageArk(template_id=1, kv=[])) + MessageSegment.ark(
+        MessageArk(template_id=2, kv=[])
     )
     with pytest.raises(MessageSegmentConflict):
         Bot._resolve_message_conflicts(message, is_group=False)
@@ -238,7 +240,7 @@ def test_text_alone_is_allowed():
 
 
 def test_ark_alone_is_allowed():
-    message = Message(MessageSegment.ark(MessageArk(template_id=1)))
+    message = Message(MessageSegment.ark(MessageArk(template_id=1, kv=[])))
     Bot._resolve_message_conflicts(message, is_group=False)
     Bot._resolve_message_conflicts(message, is_group=True)
 

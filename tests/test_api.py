@@ -818,7 +818,7 @@ async def test_ark_segment_still_sets_msg_type_3():
     bot, adapter = create_bot()
 
     await bot.send_to_c2c(
-        openid="USER", message=MessageSegment.ark(MessageArk(template_id=1))
+        openid="USER", message=MessageSegment.ark(MessageArk(template_id=1, kv=[]))
     )
 
     assert adapter.requests[-1].json["msg_type"] == 3
