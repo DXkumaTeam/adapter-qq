@@ -37,8 +37,8 @@ class MessageEmbed(BaseModel):
 
 # Message Ark
 class MessageArkObjKv(BaseModel):
-    key: str | None = None
-    value: str | None = None
+    key: str
+    value: str
 
 
 class MessageArkObj(BaseModel):
@@ -46,14 +46,21 @@ class MessageArkObj(BaseModel):
 
 
 class MessageArkKv(BaseModel):
-    key: str | None = None
+    key: str
     value: str | None = None
     obj: list[MessageArkObj] | None = None
 
 
 class MessageArk(BaseModel):
-    template_id: int | None = None
-    kv: list[MessageArkKv] | None = None
+    template_id: int
+    kv: list[MessageArkKv]
+
+    @model_validator(mode="after")
+    def check_kv(self):
+        for item in self.kv:
+            if item.value is None and not item.obj:
+                raise ValueError(f"ark 变量 {item.key} 缺少 value 或 obj")
+        return self
 
 
 # Message Reference

@@ -1,10 +1,13 @@
 from nonebot.compat import model_dump, type_validate_python
+import pytest
 
 from nonebot.adapters.qq.models import (
     Action,
     Button,
     InlineKeyboard,
     InlineKeyboardRow,
+    MessageArk,
+    MessageArkKv,
     MessageKeyboard,
     Modal,
     PostC2CMessagesReturn,
@@ -76,3 +79,16 @@ def test_post_messages_return_ext_info():
 
         legacy = type_validate_python(model, {"id": "ROBOT1.0_MESSAGE"})
         assert legacy.ext_info is None
+
+
+def test_ark_requires_template_and_kv():
+    with pytest.raises(ValueError, match=r"(?i)required"):
+        MessageArk(template_id=1)  # type: ignore[call-arg]
+
+    ark = MessageArk(template_id=23, kv=[MessageArkKv(key="#title#", value="标题")])
+    assert ark.kv[0].value == "标题"
+
+
+def test_ark_kv_requires_value_or_obj():
+    with pytest.raises(ValueError, match="缺少 value 或 obj"):
+        MessageArk(template_id=23, kv=[MessageArkKv(key="#list#")])
