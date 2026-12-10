@@ -890,17 +890,13 @@ class Bot(BaseBot):
                 )
         return Media(file_info=media_info.file_info) if media_info.file_info else None
 
-    async def send_to_dms(
-        self,
-        guild_id: str,
-        message: str | Message | MessageSegment,
-        msg_id: str | None = None,
-        event_id: str | None = None,
-    ) -> GuildMessage:
+    def _prepare_guild_send(
+        self, message: str | Message | MessageSegment
+    ) -> tuple[Message, dict[str, Any]]:
+        """子频道/DMS 共用的前置处理：准备消息、删除不支持的段并校验非空。"""
         message = self._prepare_message(message)
         self._check_guild_media(message)
         kwargs = self._extract_send_message(message=message, escape_text=True)
-        # 频道私信接口没有 stream/prompt_keyboard/action_button/card/input_notify
         for key in (
             "stream",
             "prompt_keyboard",
@@ -918,6 +914,16 @@ class Bot(BaseBot):
             or message["file_image"]
         ):
             raise MessageSegmentConflict("子频道/DMS 消息至少需要一个内容字段")
+        return message, kwargs
+
+    async def send_to_dms(
+        self,
+        guild_id: str,
+        message: str | Message | MessageSegment,
+        msg_id: str | None = None,
+        event_id: str | None = None,
+    ) -> GuildMessage:
+        message, kwargs = self._prepare_guild_send(message)
         return await self.post_dms_messages(
             guild_id=guild_id,
             msg_id=msg_id,
@@ -933,27 +939,7 @@ class Bot(BaseBot):
         msg_id: str | None = None,
         event_id: str | None = None,
     ) -> GuildMessage:
-        message = self._prepare_message(message)
-        self._check_guild_media(message)
-        kwargs = self._extract_send_message(message=message, escape_text=True)
-        # 子频道消息接口没有 stream/prompt_keyboard/action_button/card/input_notify
-        for key in (
-            "stream",
-            "prompt_keyboard",
-            "action_button",
-            "card",
-            "input_notify",
-        ):
-            kwargs.pop(key, None)
-        if not (
-            kwargs.get("content")
-            or kwargs.get("embed")
-            or kwargs.get("ark")
-            or kwargs.get("markdown")
-            or message["image"]
-            or message["file_image"]
-        ):
-            raise MessageSegmentConflict("子频道/DMS 消息至少需要一个内容字段")
+        message, kwargs = self._prepare_guild_send(message)
         return await self.post_messages(
             channel_id=channel_id,
             msg_id=msg_id,
