@@ -345,6 +345,10 @@ class MentionEveryone(MessageSegment):
 
 class _AttachmentData(TypedDict):
     url: str
+    filename: NotRequired[str]
+    width: NotRequired[int]
+    height: NotRequired[int]
+    size: NotRequired[int]
     voice_wav_url: NotRequired[str]
     asr_refer_text: NotRequired[str]
 
