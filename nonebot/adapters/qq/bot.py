@@ -726,6 +726,24 @@ class Bot(BaseBot):
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=False
         )
+        if stream := kwargs.pop("stream", None):
+            # stream 段走独立的流式消息接口，普通 messages 接口没有该字段
+            markdown = kwargs.get("markdown")
+            return await self.post_stream_messages(
+                openid=openid,
+                content_raw=(
+                    markdown.content
+                    if markdown is not None and markdown.content
+                    else (kwargs.get("content") or "")
+                ),
+                index=stream.index,
+                input_state=1 if stream.state in (1, 11) else 10,
+                content_type="markdown" if markdown is not None else "text",
+                stream_msg_id=stream.id,
+                event_id=event_id,
+                msg_id=msg_id,
+                msg_seq=msg_seq,
+            )
         if kwargs.get("embed"):
             msg_type = 4
         elif kwargs.get("ark"):

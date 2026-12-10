@@ -187,8 +187,8 @@ class MessageSegment(BaseMessageSegment["Message"]):
     @staticmethod
     def stream(
         state: Literal[1, 10, 11, 20],
-        _id: str | None,
-        index: int,
+        _id: str | None = None,
+        index: int = 0,
         reset: bool | None = None,
     ) -> "Stream":
         _data = {
