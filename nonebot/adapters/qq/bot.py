@@ -574,7 +574,11 @@ class Bot(BaseBot):
 
     @staticmethod
     def _check_guild_media(message: Message) -> None:
-        """子频道/DMS 接口只能通过 image/file_image 发送图片。"""
+        """子频道/DMS 接口只能通过 image/file_image 发送图片。
+
+        type/overview 的能力表称频道视频/语音可收发，但发送接口字段只有
+        image/file_image，这里按接口字段拒绝，待实机确认。
+        """
         unsupported = (
             message["audio"]
             + message["video"]
