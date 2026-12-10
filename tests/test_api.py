@@ -527,6 +527,30 @@ async def test_join_approval_strategy_crud():
 
 
 @pytest.mark.asyncio
+async def test_join_approval_strategy_group_limits():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="二选一"):
+        await bot.post_join_approval_strategy()
+
+    with pytest.raises(ValueError, match="最多 100"):
+        await bot.post_join_approval_strategy(group_ids=list(range(101)))
+
+    with pytest.raises(ValueError, match="二选一"):
+        await bot.post_join_approval_strategy(group_ids=[1], group_openids=["GROUP"])
+
+
+@pytest.mark.asyncio
+async def test_whitelist_users_limit():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="最多 10000"):
+        await bot.post_join_approval_strategy_whitelist_users(
+            strategy_id="STRATEGY", op="add", whitelist_users=["1"] * 10001
+        )
+
+
+@pytest.mark.asyncio
 async def test_join_approval_strategy_list_and_whitelist():
     bot, adapter = create_bot(
         {
