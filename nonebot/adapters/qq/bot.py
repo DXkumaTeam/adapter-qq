@@ -62,6 +62,7 @@ from .models import (
     ChannelType,
     Dispatch,
     EmojiType,
+    GenerateUrlLinkReturn,
     GetGuildAPIPermissionReturn,
     GetGuildRolesReturn,
     GetReactionUsersReturn,
@@ -100,6 +101,7 @@ from .models import (
     PostGroupMembersReturn,
     PostGroupMessagesReturn,
     PostGuildRoleReturn,
+    PostStreamMessagesReturn,
     PrivateType,
     PutThreadReturn,
     RecommendChannel,
@@ -111,6 +113,7 @@ from .models import (
     SpeakPermission,
     UrlGetReturn,
     User,
+    UserInfoReturn,
 )
 from .models import Message as GuildMessage
 from .utils import API, exclude_none, log
@@ -2380,6 +2383,70 @@ class Bot(BaseBot):
             ),
         )
         return await self._request(request)
+
+    @API
+    async def get_user_info(self, *, user_openid: str) -> UserInfoReturn:
+        request = Request(
+            "GET",
+            self.adapter.get_api_base().joinpath(
+                "v2", "users", user_openid, "info"
+            ),
+        )
+        return type_validate_python(UserInfoReturn, await self._request(request))
+
+    @API
+    async def post_stream_messages(
+        self,
+        *,
+        openid: str,
+        content_raw: str,
+        index: int,
+        input_state: Literal[1, 10],
+        content_type: Literal["text", "markdown"] = "markdown",
+        input_mode: Literal["append", "replace"] = "append",
+        stream_msg_id: str | None = None,
+        event_id: str | None = None,
+        msg_id: str | None = None,
+        msg_seq: int | None = None,
+        is_wakeup: bool | None = None,
+    ) -> PostStreamMessagesReturn:
+        """流式发送单聊消息，每个分片使用相同的 stream_msg_id。"""
+        request = Request(
+            "POST",
+            self.adapter.get_api_base().joinpath(
+                "v2", "users", openid, "stream_messages"
+            ),
+            json=exclude_none(
+                {
+                    "input_mode": input_mode,
+                    "input_state": input_state,
+                    "index": index,
+                    "content_type": content_type,
+                    "content_raw": content_raw,
+                    "event_id": event_id,
+                    "msg_id": msg_id,
+                    "stream_msg_id": stream_msg_id,
+                    "msg_seq": msg_seq,
+                    "is_wakeup": is_wakeup,
+                }
+            ),
+        )
+        return type_validate_python(
+            PostStreamMessagesReturn, await self._request(request)
+        )
+
+    @API
+    async def generate_url_link(
+        self, *, callback_data: str | None = None
+    ) -> GenerateUrlLinkReturn:
+        request = Request(
+            "POST",
+            self.adapter.get_api_base().joinpath("v2", "generate_url_link"),
+            json=exclude_none({"callback_data": callback_data}),
+        )
+        return type_validate_python(
+            GenerateUrlLinkReturn, await self._request(request)
+        )
 
     # Group API
     @API
