@@ -1030,6 +1030,17 @@ async def test_dms_send_rejects_file_segment():
 
 
 @pytest.mark.asyncio
+async def test_card_rejects_mention_segment():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict):
+        await bot.send_to_c2c(
+            openid="USER",
+            message=MessageSegment.card(_card()) + MessageSegment.mention_user("USER"),
+        )
+
+
+@pytest.mark.asyncio
 async def test_generate_url_link_rejects_long_callback_data():
     bot, _ = create_bot()
 
@@ -1084,4 +1095,16 @@ async def test_channel_send_rejects_message_with_only_filtered_fields():
     with pytest.raises(MessageSegmentConflict, match="至少需要一个内容字段"):
         await bot.send_to_channel(
             channel_id="CHANNEL", message=MessageSegment.card(_card())
+        )
+
+
+@pytest.mark.asyncio
+async def test_input_notify_rejects_emoji_segment():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict):
+        await bot.send_to_c2c(
+            openid="USER",
+            message=MessageSegment.input_notify(InputNotify())
+            + MessageSegment.emoji("1"),
         )

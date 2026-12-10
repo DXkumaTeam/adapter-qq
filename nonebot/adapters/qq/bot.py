@@ -735,6 +735,10 @@ class Bot(BaseBot):
         def other_content() -> bool:
             return bool(
                 message["text"]
+                or message["mention_user"]
+                or message["mention_everyone"]
+                or message["mention_channel"]
+                or message["emoji"]
                 or message["markdown"]
                 or message["ark"]
                 or message["embed"]
