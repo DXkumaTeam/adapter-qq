@@ -27,7 +27,7 @@ from .models import (
     QQReplyMessage,
 )
 from .models import Message as GuildMessage
-from .utils import escape, unescape
+from .utils import escape, exclude_none, unescape
 
 
 class MessageSegment(BaseMessageSegment["Message"]):
@@ -334,6 +334,8 @@ class MentionEveryone(MessageSegment):
 
 class _AttachmentData(TypedDict):
     url: str
+    voice_wav_url: NotRequired[str]
+    asr_refer_text: NotRequired[str]
 
 
 @dataclass
@@ -648,6 +650,8 @@ class Message(BaseMessage[MessageSegment]):
 
             def content_type(seg: QQAttachment):
                 ct = seg.content_type.split("/", maxsplit=1)[0]
+                if ct == "voice":
+                    return "audio"
                 if ct in {"image", "audio", "file", "video"}:
                     return ct
                 return "file"
@@ -655,7 +659,13 @@ class Message(BaseMessage[MessageSegment]):
             msg.extend(
                 Attachment(
                     content_type(seg),
-                    data={"url": seg.url},
+                    data=exclude_none(
+                        {
+                            "url": seg.url,
+                            "voice_wav_url": seg.voice_wav_url,
+                            "asr_refer_text": seg.asr_refer_text,
+                        }
+                    ),
                 )
                 for seg in message.attachments
                 if seg.url
