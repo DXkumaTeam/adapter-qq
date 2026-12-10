@@ -155,6 +155,7 @@ class Message(BaseModel):
     member: Member | None = None
     ark: MessageArk | None = None
     seq: int | None = None
+    """文档标注 2022-08-01 后废弃，保留兼容。"""
     seq_in_channel: str | None = None
     message_reference: MessageReference | None = None
     src_guild_id: str | None = None

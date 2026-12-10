@@ -176,7 +176,8 @@ async def test_send_to_channel_drops_unsupported_stream_field():
     bot, adapter = create_bot(GUILD_MESSAGE_RESPONSE)
 
     await bot.send_to_channel(
-        channel_id="CHANNEL", message=MessageSegment.stream(1, None, 0)
+        channel_id="CHANNEL",
+        message=MessageSegment.stream(1, None, 0) + MessageSegment.text("hi"),
     )
 
     assert "stream" not in adapter.requests[-1].json
@@ -186,7 +187,10 @@ async def test_send_to_channel_drops_unsupported_stream_field():
 async def test_send_to_dms_drops_unsupported_stream_field():
     bot, adapter = create_bot(GUILD_MESSAGE_RESPONSE)
 
-    await bot.send_to_dms(guild_id="GUILD", message=MessageSegment.stream(1, None, 0))
+    await bot.send_to_dms(
+        guild_id="GUILD",
+        message=MessageSegment.stream(1, None, 0) + MessageSegment.text("hi"),
+    )
 
     assert adapter.requests[-1].url.path == "/dms/GUILD/messages"
     assert "stream" not in adapter.requests[-1].json
@@ -785,3 +789,13 @@ async def test_ark_segment_still_sets_msg_type_3():
     )
 
     assert adapter.requests[-1].json["msg_type"] == 3
+
+
+@pytest.mark.asyncio
+async def test_channel_send_rejects_message_with_only_filtered_fields():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="至少需要一个内容字段"):
+        await bot.send_to_channel(
+            channel_id="CHANNEL", message=MessageSegment.card(_card())
+        )

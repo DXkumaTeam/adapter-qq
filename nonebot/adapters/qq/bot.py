@@ -772,8 +772,23 @@ class Bot(BaseBot):
         message = self._prepare_message(message)
         kwargs = self._extract_send_message(message=message, escape_text=True)
         # 频道私信接口没有 stream/prompt_keyboard/action_button 字段
-        for key in ("stream", "prompt_keyboard", "action_button"):
+        for key in (
+            "stream",
+            "prompt_keyboard",
+            "action_button",
+            "card",
+            "input_notify",
+        ):
             kwargs.pop(key, None)
+        if not (
+            kwargs.get("content")
+            or kwargs.get("embed")
+            or kwargs.get("ark")
+            or kwargs.get("markdown")
+            or message["image"]
+            or message["file_image"]
+        ):
+            raise MessageSegmentConflict("子频道/DMS 消息至少需要一个内容字段")
         return await self.post_dms_messages(
             guild_id=guild_id,
             msg_id=msg_id,
@@ -792,8 +807,23 @@ class Bot(BaseBot):
         message = self._prepare_message(message)
         kwargs = self._extract_send_message(message=message, escape_text=True)
         # 子频道消息接口没有 stream/prompt_keyboard/action_button 字段
-        for key in ("stream", "prompt_keyboard", "action_button"):
+        for key in (
+            "stream",
+            "prompt_keyboard",
+            "action_button",
+            "card",
+            "input_notify",
+        ):
             kwargs.pop(key, None)
+        if not (
+            kwargs.get("content")
+            or kwargs.get("embed")
+            or kwargs.get("ark")
+            or kwargs.get("markdown")
+            or message["image"]
+            or message["file_image"]
+        ):
+            raise MessageSegmentConflict("子频道/DMS 消息至少需要一个内容字段")
         return await self.post_messages(
             channel_id=channel_id,
             msg_id=msg_id,
@@ -2367,6 +2397,7 @@ class Bot(BaseBot):
                 "event_id": event_id,
                 "msg_id": msg_id,
                 "msg_seq": msg_seq,
+                # 文档请求字段表未列出 timestamp，保留以兼容现有行为
                 "timestamp": timestamp,
             }
         )
@@ -2789,6 +2820,7 @@ class Bot(BaseBot):
                     "event_id": event_id,
                     "msg_id": msg_id,
                     "msg_seq": msg_seq,
+                    # 文档请求字段表未列出 timestamp，保留以兼容现有行为
                     "timestamp": timestamp,
                 }
             ),
@@ -2989,6 +3021,7 @@ class Bot(BaseBot):
         limit: int | None = None,
         start_index: int | None = None,
     ) -> PostGroupMembersReturn:
+        """分页获取群成员。当前文档索引已不收录该接口，保留兼容。"""
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("v2", "groups", group_id, "members"),
@@ -3254,6 +3287,7 @@ class Bot(BaseBot):
         *,
         group_openid: str,
         member_openids: list[str],
+        # 文档请求体仅列 member_openids，保留该额外字段兼容
         add_to_member_blacklist: bool | None = None,
     ) -> BatchRemoveMembersReturn:
         request = Request(
