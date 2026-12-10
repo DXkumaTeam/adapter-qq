@@ -107,14 +107,10 @@ def test_channel_parses_string_permissions():
 async def test_small_local_file_uses_direct_upload_with_file_name():
     bot, adapter = create_bot({"file_info": "INFO"})
 
-    await bot.send_to_c2c(
-        openid="USER", message=MessageSegment.file_image(b"data")
-    )
+    await bot.send_to_c2c(openid="USER", message=MessageSegment.file_image(b"data"))
 
     request = next(
-        request
-        for request in adapter.requests
-        if request.url.path.endswith("/files")
+        request for request in adapter.requests if request.url.path.endswith("/files")
     )
     assert request.url.path == "/v2/users/USER/files"
     assert request.json["file_name"] == "default"
@@ -143,11 +139,40 @@ async def test_large_local_file_uses_chunked_upload():
     paths = [request.url.path for request in adapter.requests]
     assert paths[1].endswith("/v2/users/USER/upload_prepare")
     file_request = next(
-        request
-        for request in adapter.requests
-        if request.url.path.endswith("/files")
+        request for request in adapter.requests if request.url.path.endswith("/files")
     )
     assert file_request.json["file_name"] == "default"
+    assert file_request.json["file_type"] == 1
+    assert file_request.json["upload_id"] == "UPLOAD"
+
+
+@pytest.mark.asyncio
+async def test_large_group_file_uses_chunked_upload_with_file_type():
+    bot, adapter = create_bot(
+        {
+            "upload_id": "UPLOAD",
+            "block_size": 5 * 1024 * 1024 + 1,
+            "parts": [{"index": 0, "presigned_url": "https://upload/part"}],
+            "upload_config": {
+                "concurrency": 1,
+                "retry_timeout": 5,
+                "retry_delay": 1,
+            },
+        }
+    )
+    data = b"x" * (5 * 1024 * 1024 + 1)
+
+    await bot.send_to_group(
+        group_openid="GROUP", message=MessageSegment.file_video(data)
+    )
+
+    paths = [request.url.path for request in adapter.requests]
+    assert paths[1].endswith("/v2/groups/GROUP/upload_prepare")
+    file_request = next(
+        request for request in adapter.requests if request.url.path.endswith("/files")
+    )
+    assert file_request.json["file_name"] == "default"
+    assert file_request.json["file_type"] == 2
     assert file_request.json["upload_id"] == "UPLOAD"
 
 
