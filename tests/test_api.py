@@ -38,6 +38,7 @@ from nonebot.adapters.qq.models import (
     MessageMarkdown,
     Panel,
     PanelItem,
+    PanelRecord,
 )
 
 
@@ -264,10 +265,16 @@ async def test_menu_get_and_put():
     assert adapter.requests[-1].url.path == "/v2/menu"
     assert menu.version == 1
 
-    await bot.put_menu(menu=Menu(items=[MenuItem(type="send_message", name="hi")]))
+    await bot.put_menu(
+        menu=Menu(
+            items=[MenuItem(type="send_message", name="hi", send_message="hello")]
+        )
+    )
     assert adapter.requests[-1].method == "PUT"
     assert adapter.requests[-1].json == {
-        "menu": {"items": [{"type": "send_message", "name": "hi"}]}
+        "menu": {
+            "items": [{"type": "send_message", "name": "hi", "send_message": "hello"}]
+        }
     }
 
 
@@ -890,6 +897,49 @@ def test_card_rejects_http_and_overlong_title():
         )
 
 
+def test_menu_item_link_type_requires_link():
+    with pytest.raises(ValueError, match="缺少对应字段"):
+        MenuItem(type="link")
+
+
+def test_menu_limits_items_and_sub_items():
+    with pytest.raises(ValueError, match="10"):
+        Menu(items=[MenuItem() for _ in range(11)])
+    with pytest.raises(ValueError, match="对应字段"):
+        MenuItem(type="menu", sub_menu_items=[])
+
+
+def test_menu_link_must_be_https():
+    with pytest.raises(ValueError, match="https"):
+        MenuItem(type="link", link="http://example.com")
+
+
+def test_panel_limits_items_and_openids():
+    with pytest.raises(ValueError, match="20"):
+        Panel(items=[PanelItem() for _ in range(21)])
+    with pytest.raises(ValueError, match="20"):
+        PanelRecord(
+            panel_id="P",
+            scope="c2c",
+            target_type="specific",
+            panel=Panel(),
+            user_openids=[str(i) for i in range(21)],
+        )
+
+
+def test_panel_target_type_requires_matching_openids():
+    with pytest.raises(ValueError, match="必须提供"):
+        PanelRecord(panel_id="P", scope="c2c", target_type="specific", panel=Panel())
+    with pytest.raises(ValueError, match="不能提供"):
+        PanelRecord(
+            panel_id="P",
+            scope="c2c",
+            target_type="all",
+            panel=Panel(),
+            user_openids=["U"],
+        )
+
+
 @pytest.mark.asyncio
 async def test_channel_send_ignores_card_and_input_notify_fields():
     bot, adapter = create_bot(
@@ -934,3 +984,19 @@ def test_keyboard_limits_rows_and_buttons():
         InlineKeyboard(rows=[InlineKeyboardRow() for _ in range(6)])
     with pytest.raises(ValueError, match="5"):
         InlineKeyboardRow(buttons=[Button() for _ in range(6)])
+
+
+@pytest.mark.asyncio
+async def test_post_panel_validates_target():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="必须提供"):
+        await bot.post_panel(scope="c2c", panel=Panel(), target_type="specific")
+
+
+@pytest.mark.asyncio
+async def test_put_panel_target_requires_openids():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="至少提供一个"):
+        await bot.put_panel_target(panel_id="PANEL", op="add")

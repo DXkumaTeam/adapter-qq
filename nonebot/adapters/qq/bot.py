@@ -1232,6 +1232,13 @@ class Bot(BaseBot):
         user_openids: list[str] | None = None,
         group_openids: list[str] | None = None,
     ) -> PanelReturn:
+        for openids in (user_openids, group_openids):
+            if openids is not None and len(openids) > 20:
+                raise ValueError("openid 列表每次不能超过 20 个")
+        if target_type == "all" and (user_openids or group_openids):
+            raise ValueError("target_type=all 时不能提供 openid 列表")
+        if target_type == "specific" and not (user_openids or group_openids):
+            raise ValueError("target_type=specific 时必须提供 openid 列表")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("v2", "panels"),
@@ -1281,6 +1288,11 @@ class Bot(BaseBot):
         user_openids: list[str] | None = None,
         group_openids: list[str] | None = None,
     ) -> None:
+        if not (user_openids or group_openids):
+            raise ValueError("user_openids 与 group_openids 至少提供一个")
+        for openids in (user_openids, group_openids):
+            if openids is not None and len(openids) > 20:
+                raise ValueError("openid 列表每次不能超过 20 个")
         request = Request(
             "PUT",
             self.adapter.get_api_base().joinpath("v2", "panels", panel_id, "target"),
