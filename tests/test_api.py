@@ -544,3 +544,41 @@ def test_201_is_treated_as_success():
     bot, _ = create_bot()
 
     assert bot._handle_response(Response(201, content='{"id": "x"}')) == {"id": "x"}
+
+
+@pytest.mark.asyncio
+async def test_media_image_put_sets_content_type():
+    bot, adapter = create_bot()
+
+    await bot.put_media_image(
+        presigned_url="https://upload.example.com/a.png",
+        data=b"data",
+        content_type="image/png",
+    )
+
+    request = adapter.requests[-1]
+    assert request.method == "PUT"
+    assert request.headers["Content-Type"] == "image/png"
+
+
+@pytest.mark.asyncio
+async def test_upload_media_image_forwards_content_type_to_put():
+    bot, adapter = create_bot(
+        {
+            "upload_id": "UPLOAD",
+            "presigned_url": "https://upload.example.com/a.png",
+            "expires_in": 60,
+            "image_id": "IMAGE",
+            "url": "qqbot-media://image/v1/token",
+            "ttl": 7776000,
+        }
+    )
+
+    await bot.upload_media_image(
+        file_name="a.png", content_type="image/png", data=b"data"
+    )
+
+    put_request = next(
+        request for request in adapter.requests if request.method == "PUT"
+    )
+    assert put_request.headers["Content-Type"] == "image/png"
