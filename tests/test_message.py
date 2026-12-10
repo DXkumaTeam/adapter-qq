@@ -189,9 +189,7 @@ def test_inbound_parallel_message_is_preserved():
             "content": "",
             "timestamp": "2026-08-05T12:51:27+08:00",
             "message_type": 101,
-            "parallel_message": {
-                "msg_nodes": [{"message_type": 0, "content": "node"}]
-            },
+            "parallel_message": {"msg_nodes": [{"message_type": 0, "content": "node"}]},
         },
     )
 

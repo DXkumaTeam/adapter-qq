@@ -569,9 +569,7 @@ class InputNotifySegment(MessageSegment):
                 f"Expected dict with 'input_notify' in 'data' for InputNotifySegment,"
                 f" got {value}"
             )
-        if not isinstance(
-            input_notify := instance.data["input_notify"], InputNotify
-        ):
+        if not isinstance(input_notify := instance.data["input_notify"], InputNotify):
             instance.data["input_notify"] = type_validate_python(
                 InputNotify, input_notify
             )
@@ -760,9 +758,7 @@ class Message(BaseMessage[MessageSegment]):
             )
 
         if message.ark_data:
-            msg.append(
-                ArkDataSegment("ark_data", data={"ark_data": message.ark_data})
-            )
+            msg.append(ArkDataSegment("ark_data", data={"ark_data": message.ark_data}))
 
         if isinstance(message, QQMessage) and message.mentions:
             mentions = {

@@ -210,9 +210,7 @@ async def test_send_to_c2c_input_notify_sets_msg_type_6():
 
     await bot.send_to_c2c(
         openid="USER",
-        message=MessageSegment.input_notify(
-            InputNotify(input_type=1, input_second=30)
-        ),
+        message=MessageSegment.input_notify(InputNotify(input_type=1, input_second=30)),
         is_wakeup=True,
     )
 
@@ -465,9 +463,7 @@ async def test_media_image_prepare_complete_and_list():
         "url": "qqbot-media://image/v1/token",
         "ttl": 7776000,
     }
-    completed = await bot.post_media_image_complete(
-        upload_id="UPLOAD", md5="m" * 32
-    )
+    completed = await bot.post_media_image_complete(upload_id="UPLOAD", md5="m" * 32)
     assert completed.image_id == "IMAGE"
     assert completed.url == "qqbot-media://image/v1/token"
 
@@ -489,14 +485,10 @@ async def test_media_image_prepare_complete_and_list():
 async def test_small_local_file_uses_direct_upload_with_file_name():
     bot, adapter = create_bot({"file_info": "INFO"})
 
-    await bot.send_to_c2c(
-        openid="USER", message=MessageSegment.file_image(b"data")
-    )
+    await bot.send_to_c2c(openid="USER", message=MessageSegment.file_image(b"data"))
 
     request = next(
-        request
-        for request in adapter.requests
-        if request.url.path.endswith("/files")
+        request for request in adapter.requests if request.url.path.endswith("/files")
     )
     assert request.url.path == "/v2/users/USER/files"
     assert request.json["file_name"] == "default"
@@ -525,9 +517,7 @@ async def test_large_local_file_uses_chunked_upload():
     paths = [request.url.path for request in adapter.requests]
     assert paths[1].endswith("/v2/users/USER/upload_prepare")
     file_request = next(
-        request
-        for request in adapter.requests
-        if request.url.path.endswith("/files")
+        request for request in adapter.requests if request.url.path.endswith("/files")
     )
     assert file_request.json["file_name"] == "default"
     assert file_request.json["upload_id"] == "UPLOAD"

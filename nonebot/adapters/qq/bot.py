@@ -545,9 +545,7 @@ class Bot(BaseBot):
 
         if file_segment is not None:
             kwargs["file_data"] = file_segment.data["content"]
-            kwargs["file_name"] = (
-                file_segment.data["file_name"] or DEFAULT_FILENAME
-            )
+            kwargs["file_name"] = file_segment.data["file_name"] or DEFAULT_FILENAME
         return kwargs
 
     @staticmethod
@@ -2362,9 +2360,7 @@ class Bot(BaseBot):
             file_data = b64encode(file_data).decode()
 
         if upload_id is not None:
-            data = exclude_none(
-                {"upload_id": upload_id, "file_name": file_name}
-            )
+            data = exclude_none({"upload_id": upload_id, "file_name": file_name})
         elif file_type is None:
             raise ValueError("file_type must be provided if upload_id is not provided")
         else:
@@ -2522,17 +2518,13 @@ class Bot(BaseBot):
         *,
         file_name: str,
         file_size: int,
-        content_type: Literal[
-            "image/png", "image/jpeg", "image/gif", "image/webp"
-        ],
+        content_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"],
         md5: str,
         sha1: str,
     ) -> MediaImagePrepareReturn:
         request = Request(
             "POST",
-            self.adapter.get_api_base().joinpath(
-                "v2", "media-images", "prepare"
-            ),
+            self.adapter.get_api_base().joinpath("v2", "media-images", "prepare"),
             json={
                 "file_name": file_name,
                 "file_size": file_size,
@@ -2556,9 +2548,7 @@ class Bot(BaseBot):
     ) -> MediaImageCompleteReturn:
         request = Request(
             "POST",
-            self.adapter.get_api_base().joinpath(
-                "v2", "media-images", "complete"
-            ),
+            self.adapter.get_api_base().joinpath("v2", "media-images", "complete"),
             json={"upload_id": upload_id, "md5": md5},
         )
         return type_validate_python(
@@ -2590,9 +2580,7 @@ class Bot(BaseBot):
         self,
         *,
         file_name: str,
-        content_type: Literal[
-            "image/png", "image/jpeg", "image/gif", "image/webp"
-        ],
+        content_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"],
         data: bytes,
     ) -> MediaImageCompleteReturn:
         """完整上传一张素材图片，返回可写入 Markdown 的 qqbot-media URL。"""
@@ -2622,9 +2610,7 @@ class Bot(BaseBot):
     async def get_user_info(self, *, user_openid: str) -> UserInfoReturn:
         request = Request(
             "GET",
-            self.adapter.get_api_base().joinpath(
-                "v2", "users", user_openid, "info"
-            ),
+            self.adapter.get_api_base().joinpath("v2", "users", user_openid, "info"),
         )
         return type_validate_python(UserInfoReturn, await self._request(request))
 
@@ -2678,9 +2664,7 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath("v2", "generate_url_link"),
             json=exclude_none({"callback_data": callback_data}),
         )
-        return type_validate_python(
-            GenerateUrlLinkReturn, await self._request(request)
-        )
+        return type_validate_python(GenerateUrlLinkReturn, await self._request(request))
 
     # Group API
     @API
@@ -2774,9 +2758,7 @@ class Bot(BaseBot):
             file_data = b64encode(file_data).decode()
 
         if upload_id is not None:
-            data = exclude_none(
-                {"upload_id": upload_id, "file_name": file_name}
-            )
+            data = exclude_none({"upload_id": upload_id, "file_name": file_name})
         elif file_type is None:
             raise ValueError("file_type must be provided if upload_id is not provided")
         else:
@@ -3171,9 +3153,7 @@ class Bot(BaseBot):
             ),
             json={"op": op, "whitelist_users": whitelist_users},
         )
-        return type_validate_python(
-            WhitelistUsersReturn, await self._request(request)
-        )
+        return type_validate_python(WhitelistUsersReturn, await self._request(request))
 
     @API
     async def get_group_members(
