@@ -2978,6 +2978,7 @@ class Bot(BaseBot):
         self,
         *,
         group_openid: str,
+        # 文档只列 0/2/3/7/8；1/4 为历史兼容
         msg_type: Literal[0, 1, 2, 3, 4, 7, 8],
         content: str | None = None,
         markdown: MessageMarkdown | None = None,
