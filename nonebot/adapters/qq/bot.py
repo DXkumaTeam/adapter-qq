@@ -805,6 +805,91 @@ class Bot(BaseBot):
         Bot._check_keyboard_requires_markdown(message, is_group=is_group)
         return Bot._merge_markdown_with_tags(message)
 
+    @staticmethod
+    def _resolve_qq_msg_type(
+        message: Message, kwargs: dict[str, Any], *, is_group: bool
+    ) -> int:
+        """根据发送参数和消息段决定 C2C/群聊消息的 msg_type。
+
+        群聊接口缺少的字段（input_notify、prompt_keyboard 等）在群聊场景下
+        不参与判断；不合法的组合（embed、群聊 input_notify）在此拒绝。
+        """
+        if kwargs.get("card"):
+            return 8
+        if kwargs.get("input_notify"):
+            if is_group:
+                raise MessageSegmentConflict("input_notify 段不支持在群聊消息中发送")
+            return 6
+        if kwargs.get("embed"):
+            raise MessageSegmentConflict(
+                "embed 段不支持在单聊/群聊消息中发送，请改用 markdown 或 ark 段"
+            )
+        if kwargs.get("ark"):
+            return 3
+        markdown_dependents = kwargs.get("markdown") or kwargs.get("keyboard")
+        if not is_group:
+            markdown_dependents = (
+                markdown_dependents
+                or kwargs.get("prompt_keyboard")
+                or kwargs.get("action_button")
+            )
+        if markdown_dependents:
+            return 2
+        if any(
+            message[seg_type]
+            for seg_type in (
+                "image",
+                "audio",
+                "video",
+                "file",
+                "file_image",
+                "file_audio",
+                "file_video",
+                "file_file",
+            )
+        ):
+            return 7
+        return 0
+
+    async def _build_qq_media(
+        self,
+        message: Message,
+        *,
+        msg_type: int,
+        is_group: bool,
+        openid: str | None = None,
+        group_openid: str | None = None,
+    ) -> Media | None:
+        """为 msg_type=7 的消息上传媒体并构造 media 字段；大文件走分片上传。"""
+        if msg_type != 7:
+            return None
+        media_kwargs = self._extract_qq_media(message)
+        chunked = (
+            isinstance(media_kwargs.get("file_data"), bytes)
+            and len(media_kwargs["file_data"]) > FILE_UPLOAD_DIRECT_LIMIT
+        )
+        if is_group:
+            assert group_openid is not None
+            if chunked:
+                media_info = await self.post_group_upload(
+                    group_openid=group_openid, srv_send_msg=False, **media_kwargs
+                )
+            else:
+                media_info = await self.post_group_files(
+                    group_openid=group_openid, srv_send_msg=False, **media_kwargs
+                )
+        else:
+            assert openid is not None
+            if chunked:
+                media_info = await self.post_c2c_upload(
+                    openid=openid, srv_send_msg=False, **media_kwargs
+                )
+            else:
+                media_info = await self.post_c2c_files(
+                    openid=openid, srv_send_msg=False, **media_kwargs
+                )
+        return Media(file_info=media_info.file_info) if media_info.file_info else None
+
     async def send_to_dms(
         self,
         guild_id: str,
@@ -897,55 +982,10 @@ class Bot(BaseBot):
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=True
         )
-        if kwargs.get("card"):
-            msg_type = 8
-        elif kwargs.get("input_notify"):
-            msg_type = 6
-        elif kwargs.get("embed"):
-            raise MessageSegmentConflict(
-                "embed 段不支持在单聊/群聊消息中发送，请改用 markdown 或 ark 段"
-            )
-        elif kwargs.get("ark"):
-            msg_type = 3
-        elif (
-            kwargs.get("markdown")
-            or kwargs.get("keyboard")
-            or kwargs.get("prompt_keyboard")
-            or kwargs.get("action_button")
-        ):
-            msg_type = 2
-        elif (
-            message["image"]
-            or message["audio"]
-            or message["video"]
-            or message["file"]
-            or message["file_image"]
-            or message["file_audio"]
-            or message["file_video"]
-            or message["file_file"]
-        ):
-            msg_type = 7
-        else:
-            msg_type = 0
-
-        media: Media | None = None
-        if msg_type == 7:
-            media_kwargs = self._extract_qq_media(message)
-            if (
-                isinstance(media_kwargs.get("file_data"), bytes)
-                and len(media_kwargs["file_data"]) > FILE_UPLOAD_DIRECT_LIMIT
-            ):
-                media_info = await self.post_c2c_upload(
-                    openid=openid, srv_send_msg=False, **media_kwargs
-                )
-            else:
-                media_info = await self.post_c2c_files(
-                    openid=openid, srv_send_msg=False, **media_kwargs
-                )
-            media = (
-                Media(file_info=media_info.file_info) if media_info.file_info else None
-            )
-        kwargs["media"] = media
+        msg_type = self._resolve_qq_msg_type(message, kwargs, is_group=False)
+        kwargs["media"] = await self._build_qq_media(
+            message, msg_type=msg_type, is_group=False, openid=openid
+        )
 
         return await self.post_c2c_messages(
             openid=openid,
@@ -972,48 +1012,13 @@ class Bot(BaseBot):
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=True
         )
-        if kwargs.get("card"):
-            msg_type = 8
-        elif kwargs.get("embed"):
-            raise MessageSegmentConflict(
-                "embed 段不支持在单聊/群聊消息中发送，请改用 markdown 或 ark 段"
-            )
-        elif kwargs.get("ark"):
-            msg_type = 3
-        elif kwargs.get("markdown") or kwargs.get("keyboard"):
-            msg_type = 2
-        elif (
-            message["image"]
-            or message["audio"]
-            or message["video"]
-            or message["file"]
-            or message["file_image"]
-            or message["file_audio"]
-            or message["file_video"]
-            or message["file_file"]
-        ):
-            msg_type = 7
-        else:
-            msg_type = 0
-
-        media: Media | None = None
-        if msg_type == 7:
-            media_kwargs = self._extract_qq_media(message)
-            if (
-                isinstance(media_kwargs.get("file_data"), bytes)
-                and len(media_kwargs["file_data"]) > FILE_UPLOAD_DIRECT_LIMIT
-            ):
-                media_info = await self.post_group_upload(
-                    group_openid=group_openid, srv_send_msg=False, **media_kwargs
-                )
-            else:
-                media_info = await self.post_group_files(
-                    group_openid=group_openid, srv_send_msg=False, **media_kwargs
-                )
-            media = (
-                Media(file_info=media_info.file_info) if media_info.file_info else None
-            )
-        kwargs["media"] = media
+        msg_type = self._resolve_qq_msg_type(message, kwargs, is_group=True)
+        kwargs["media"] = await self._build_qq_media(
+            message,
+            msg_type=msg_type,
+            is_group=True,
+            group_openid=group_openid,
+        )
 
         return await self.post_group_messages(
             group_openid=group_openid,
