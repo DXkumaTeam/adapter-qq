@@ -467,7 +467,7 @@ class APIPermission(BaseModel):
     path: str
     method: str
     desc: str | None = None
-    auth_status: bool
+    auth_status: int
 
 
 class APIPermissionDemandIdentify(BaseModel):

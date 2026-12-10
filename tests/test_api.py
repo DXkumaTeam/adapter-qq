@@ -22,6 +22,7 @@ from nonebot.adapters.qq.exception import (
 )
 from nonebot.adapters.qq.message import MessageSegment
 from nonebot.adapters.qq.models import (
+    APIPermission,
     Channel,
     GroupAction,
     InputNotify,
@@ -785,3 +786,37 @@ async def test_ark_segment_still_sets_msg_type_3():
     )
 
     assert adapter.requests[-1].json["msg_type"] == 3
+
+
+@pytest.mark.asyncio
+async def test_get_reaction_users_parses_return_model():
+    bot, adapter = create_bot(
+        {"users": [{"id": "USER"}], "cookie": "C", "is_end": True}
+    )
+
+    result = await bot.get_reaction_users(
+        channel_id="CHANNEL", message_id="M", type=1, id="E"
+    )
+
+    assert result.users[0].id == "USER"
+    assert result.is_end is True
+    assert adapter.requests[-1].url.path.endswith("/reactions/1/E")
+
+
+@pytest.mark.asyncio
+async def test_post_guild_announces_returns_model():
+    bot, adapter = create_bot({"guild_id": "GUILD", "message_id": "M"})
+
+    result = await bot.post_guild_announces(guild_id="GUILD", message_id="M")
+
+    assert result.guild_id == "GUILD"
+    assert adapter.requests[-1].url.path == "/guilds/GUILD/announces"
+
+
+def test_api_permission_auth_status_is_int():
+    permission = type_validate_python(
+        APIPermission,
+        {"path": "/x", "method": "GET", "auth_status": 0},
+    )
+
+    assert permission.auth_status == 0
