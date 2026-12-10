@@ -230,7 +230,8 @@ class GuildDeleteEvent(GuildEvent):
 
 # Channel Event
 class ChannelEvent(NoticeEvent, Channel):
-    op_user_id: str
+    # 文档示例不带 op_user_id，按可选处理避免事件整体解析失败
+    op_user_id: str | None = None
 
 
 @register_event_class
@@ -246,6 +247,33 @@ class ChannelUpdateEvent(ChannelEvent):
 @register_event_class
 class ChannelDeleteEvent(ChannelEvent):
     __type__ = EventType.CHANNEL_DELETE
+
+
+# Audio/Live Channel Member Event
+class AudioOrLiveChannelMemberEvent(NoticeEvent):
+    guild_id: str
+    channel_id: str
+    user_id: str
+    op_user_id: str | None = None
+    timestamp: datetime
+
+    @override
+    def get_user_id(self) -> str:
+        return self.user_id
+
+    @override
+    def get_session_id(self) -> str:
+        return f"guild_{self.guild_id}_channel_{self.channel_id}_{self.user_id}"
+
+
+@register_event_class
+class AudioOrLiveChannelMemberEnterEvent(AudioOrLiveChannelMemberEvent):
+    __type__ = EventType.AUDIO_OR_LIVE_CHANNEL_MEMBER_ENTER
+
+
+@register_event_class
+class AudioOrLiveChannelMemberExitEvent(AudioOrLiveChannelMemberEvent):
+    __type__ = EventType.AUDIO_OR_LIVE_CHANNEL_MEMBER_EXIT
 
 
 # Guild Member Event
@@ -469,24 +497,24 @@ class InteractionCreateEvent(NoticeEvent, ButtonInteraction):
 
     @override
     def get_user_id(self) -> str:
-        if self.chat_type == 0:
+        if self.chat_type in (0, None) and self.data.resolved.user_id:
             return cast(str, self.data.resolved.user_id)
-        elif self.chat_type == 1:
+        elif self.chat_type in (1, None) and self.group_member_openid:
             return cast(str, self.group_member_openid)
-        elif self.chat_type == 2:
+        elif self.chat_type in (2, None) and self.user_openid:
             return cast(str, self.user_openid)
         raise ValueError(f"Unknown chat_type: {self.chat_type}")
 
     @override
     def get_session_id(self) -> str:
-        if self.chat_type == 0:
+        if self.chat_type in (0, None) and self.data.resolved.user_id:
             return (
                 f"guild_{self.guild_id}_channel_{self.channel_id}"
                 f"_{self.data.resolved.user_id}"
             )
-        elif self.chat_type == 1:
+        elif self.chat_type in (1, None) and self.group_member_openid:
             return f"group_{self.group_openid}_{self.group_member_openid}"
-        elif self.chat_type == 2:
+        elif self.chat_type in (2, None) and self.user_openid:
             return f"friend_{self.user_openid}"
         raise ValueError(f"Unknown chat_type: {self.chat_type}")
 

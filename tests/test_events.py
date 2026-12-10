@@ -2,6 +2,9 @@ from nonebot.compat import type_validate_python
 
 from nonebot.adapters.qq import Adapter
 from nonebot.adapters.qq.event import (
+    AudioOrLiveChannelMemberEnterEvent,
+    AudioOrLiveChannelMemberExitEvent,
+    ChannelCreateEvent,
     FriendAddEvent,
     GroupAddRobotEvent,
     GroupMemberRemoveEvent,
@@ -196,3 +199,55 @@ def test_guild_delete_event_parses_joined_at_and_op_user():
 
     assert event.op_user_id == "OPERATOR"
     assert event.joined_at is not None
+
+
+def test_channel_create_parses_without_op_user_id():
+    event = type_validate_python(
+        ChannelCreateEvent,
+        {
+            "id": "123456",
+            "guild_id": "GUILD",
+            "name": "新子频道",
+            "type": 0,
+            "sub_type": 0,
+            "position": 1,
+            "owner_id": "OWNER",
+        },
+    )
+
+    assert event.op_user_id is None
+
+
+def test_interaction_without_chat_type_derives_user_from_scene():
+    event = type_validate_python(
+        InteractionCreateEvent,
+        {
+            "application_id": "APP",
+            "data": {"resolved": {"authorize_data": {}}},
+            "id": "EVENT",
+            "scene": "c2c",
+            "timestamp": "2026-07-20T21:54:38+08:00",
+            "type": 18,
+            "user_openid": "USER",
+            "version": 1,
+        },
+    )
+
+    assert event.chat_type is None
+    assert event.get_user_id() == "USER"
+    assert event.get_session_id() == "friend_USER"
+
+
+def test_audio_channel_member_events_are_registered():
+    data = {
+        "guild_id": "GUILD",
+        "channel_id": "CHANNEL",
+        "user_id": "USER",
+        "timestamp": "2026-07-20T21:54:38+08:00",
+    }
+
+    enter = type_validate_python(AudioOrLiveChannelMemberEnterEvent, data)
+    exit_event = type_validate_python(AudioOrLiveChannelMemberExitEvent, data)
+
+    assert enter.get_session_id() == "guild_GUILD_channel_CHANNEL_USER"
+    assert exit_event.get_user_id() == "USER"

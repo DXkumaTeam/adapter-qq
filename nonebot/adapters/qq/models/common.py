@@ -287,7 +287,7 @@ class ButtonInteraction(BaseModel):
     version: int
     timestamp: str
     scene: str
-    chat_type: int
+    chat_type: int | None = None
     guild_id: str | None = None
     channel_id: str | None = None
     user_openid: str | None = None
