@@ -66,6 +66,7 @@ from .models import (
     GetRoleMembersReturn,
     GetThreadReturn,
     GetThreadsListReturn,
+    GroupAction,
     GroupBotStateReturn,
     GroupInfoReturn,
     GroupMemberBlacklistReturn,
@@ -73,6 +74,9 @@ from .models import (
     GroupMembersReturn,
     GroupRestrictChatSettingReturn,
     Guild,
+    JoinApprovalStrategyListReturn,
+    JoinApprovalStrategyReturn,
+    JoinApprovalStrategyUpdateReturn,
     JoinRequestListReturn,
     Media,
     Member,
@@ -107,6 +111,7 @@ from .models import (
     SpeakPermission,
     UrlGetReturn,
     User,
+    WhitelistUsersReturn,
 )
 from .models import Message as GuildMessage
 from .utils import API, exclude_none, log
@@ -2643,6 +2648,130 @@ class Bot(BaseBot):
             ),
         )
         return await self._request(request)
+
+    # Join approval strategy API
+    @API
+    async def get_join_approval_strategies(
+        self,
+        *,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> JoinApprovalStrategyListReturn:
+        request = Request(
+            "GET",
+            self.adapter.get_api_base().joinpath(
+                "v2", "groups", "join_approval_strategy"
+            ),
+            params=exclude_none({"cursor": cursor, "limit": limit}),
+        )
+        return type_validate_python(
+            JoinApprovalStrategyListReturn, await self._request(request)
+        )
+
+    @API
+    async def post_join_approval_strategy(
+        self,
+        *,
+        group_openids: list[str] | None = None,
+        group_ids: list[int] | None = None,
+        is_enable: Literal["on", "off"] | None = None,
+        expire_at: str | None = None,
+        remark: str | None = None,
+    ) -> JoinApprovalStrategyReturn:
+        request = Request(
+            "POST",
+            self.adapter.get_api_base().joinpath(
+                "v2", "groups", "join_approval_strategy"
+            ),
+            json=exclude_none(
+                {
+                    "group_openids": group_openids,
+                    "group_ids": group_ids,
+                    "is_enable": is_enable,
+                    "expire_at": expire_at,
+                    "remark": remark,
+                }
+            ),
+        )
+        return type_validate_python(
+            JoinApprovalStrategyReturn, await self._request(request)
+        )
+
+    @API
+    async def patch_join_approval_strategy(
+        self,
+        *,
+        strategy_id: str,
+        is_enable: Literal["on", "off"] | None = None,
+        expire_at: str | None = None,
+        group_action: GroupAction | None = None,
+        remark: str | None = None,
+    ) -> JoinApprovalStrategyUpdateReturn:
+        request = Request(
+            "PATCH",
+            self.adapter.get_api_base().joinpath(
+                "v2", "groups", "join_approval_strategy", strategy_id
+            ),
+            json=exclude_none(
+                {
+                    "is_enable": is_enable,
+                    "expire_at": expire_at,
+                    "group_action": (
+                        group_action.dict(exclude_none=True)
+                        if group_action is not None
+                        else None
+                    ),
+                    "remark": remark,
+                }
+            ),
+        )
+        return type_validate_python(
+            JoinApprovalStrategyUpdateReturn, await self._request(request)
+        )
+
+    @API
+    async def delete_join_approval_strategy(self, *, strategy_id: str) -> None:
+        request = Request(
+            "DELETE",
+            self.adapter.get_api_base().joinpath(
+                "v2", "groups", "join_approval_strategy", strategy_id
+            ),
+        )
+        return await self._request(request)
+
+    @API
+    async def execute_join_approval_strategy(self, *, strategy_id: str) -> None:
+        request = Request(
+            "POST",
+            self.adapter.get_api_base().joinpath(
+                "v2", "groups", "join_approval_strategy", strategy_id, "execute"
+            ),
+            json={},
+        )
+        return await self._request(request)
+
+    @API
+    async def post_join_approval_strategy_whitelist_users(
+        self,
+        *,
+        strategy_id: str,
+        op: Literal["add", "del"],
+        whitelist_users: list[str],
+    ) -> WhitelistUsersReturn:
+        request = Request(
+            "POST",
+            self.adapter.get_api_base().joinpath(
+                "v2",
+                "groups",
+                "join_approval_strategy",
+                strategy_id,
+                "whitelist_users",
+            ),
+            json={"op": op, "whitelist_users": whitelist_users},
+        )
+        return type_validate_python(
+            WhitelistUsersReturn, await self._request(request)
+        )
 
     @API
     async def get_group_members(

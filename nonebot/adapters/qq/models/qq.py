@@ -262,6 +262,46 @@ class JoinRequestListReturn(BaseModel):
     next_cursor: str
 
 
+class GroupAction(BaseModel):
+    op: Literal["add", "del"]
+    group_openids: list[str] | None = None
+    group_ids: list[int | str] | None = None
+
+
+class JoinApprovalStrategy(BaseModel):
+    strategy_id: str
+    group_openids: list[str] | None = None
+    group_ids: list[int | str] | None = None
+    whitelist_user_count: int | None = None
+    is_enable: Literal["on", "off"] | None = None
+    expire_at: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+    remark: str | None = None
+
+
+class JoinApprovalStrategyListReturn(BaseModel):
+    strategies: list[JoinApprovalStrategy]
+    next_cursor: str | None = None
+
+
+class JoinApprovalStrategyReturn(BaseModel):
+    strategy_id: str
+    is_enable: Literal["on", "off"] | None = None
+    expire_at: str | None = None
+
+
+class JoinApprovalStrategyUpdateReturn(BaseModel):
+    is_enable: Literal["on", "off"] | None = None
+    expire_at: str | None = None
+
+
+class WhitelistUsersReturn(BaseModel):
+    strategy_id: str
+    whitelist_user_count: int | None = None
+    updated_at: str | None = None
+
+
 class AutoApproved(BaseModel):
     strategy_id: str
 
@@ -359,6 +399,7 @@ __all__ = [
     "BlacklistUser",
     "FriendAuthor",
     "GlobalMuteRule",
+    "GroupAction",
     "GroupBotStateReturn",
     "GroupInfoReturn",
     "GroupMember",
@@ -371,6 +412,10 @@ __all__ = [
     "GroupMentionUser",
     "GroupQQMessage",
     "GroupRestrictChatSettingReturn",
+    "JoinApprovalStrategy",
+    "JoinApprovalStrategyListReturn",
+    "JoinApprovalStrategyReturn",
+    "JoinApprovalStrategyUpdateReturn",
     "JoinRequest",
     "JoinRequestListReturn",
     "Media",
@@ -401,4 +446,5 @@ __all__ = [
     "SetMemberMuteState",
     "UserQQMessage",
     "VerifyInfo",
+    "WhitelistUsersReturn",
 ]
