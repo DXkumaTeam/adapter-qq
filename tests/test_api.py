@@ -158,3 +158,11 @@ async def test_generate_url_link():
     assert request.url.path == "/v2/generate_url_link"
     assert request.json == {"callback_data": "cb"}
     assert result.data.url == "https://example.com/link"
+
+
+@pytest.mark.asyncio
+async def test_generate_url_link_rejects_long_callback_data():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="32"):
+        await bot.generate_url_link(callback_data="x" * 33)

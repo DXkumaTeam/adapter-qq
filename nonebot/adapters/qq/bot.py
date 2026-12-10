@@ -2293,9 +2293,7 @@ class Bot(BaseBot):
     async def get_user_info(self, *, user_openid: str) -> UserInfoReturn:
         request = Request(
             "GET",
-            self.adapter.get_api_base().joinpath(
-                "v2", "users", user_openid, "info"
-            ),
+            self.adapter.get_api_base().joinpath("v2", "users", user_openid, "info"),
         )
         return type_validate_python(UserInfoReturn, await self._request(request))
 
@@ -2344,14 +2342,14 @@ class Bot(BaseBot):
     async def generate_url_link(
         self, *, callback_data: str | None = None
     ) -> GenerateUrlLinkReturn:
+        if callback_data is not None and len(callback_data) > 32:
+            raise ValueError("callback_data 不能超过 32 个字符")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("v2", "generate_url_link"),
             json=exclude_none({"callback_data": callback_data}),
         )
-        return type_validate_python(
-            GenerateUrlLinkReturn, await self._request(request)
-        )
+        return type_validate_python(GenerateUrlLinkReturn, await self._request(request))
 
     # Group API
     @API
