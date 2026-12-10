@@ -75,12 +75,14 @@ from .models import (
     GroupMembersReturn,
     GroupRestrictChatSettingReturn,
     Guild,
+    InputNotify,
     JoinRequestListReturn,
     Media,
     Member,
     MemberBlacklistOpReturn,
     MessageActionButton,
     MessageArk,
+    MessageCard,
     MessageEmbed,
     MessageKeyboard,
     MessageMarkdown,
@@ -462,6 +464,10 @@ class Bot(BaseBot):
                 kwargs["message_reference"] = MessageReference(message_id=msg_ref_id)
         if keyboard := (message["keyboard"] or None):
             kwargs["keyboard"] = keyboard[-1].data["keyboard"]
+        if card := (message["card"] or None):
+            kwargs["card"] = card[-1].data["card"]
+        if input_notify := (message["input_notify"] or None):
+            kwargs["input_notify"] = input_notify[-1].data["input_notify"]
         if stream := (message["stream"] or None):
             kwargs["stream"] = stream[-1].data["stream"]
         if prompt_keyboard := (message["prompt_keyboard"] or None):
@@ -527,8 +533,13 @@ class Bot(BaseBot):
 
     @staticmethod
     def _check_group_unsupported_segments(message: Message) -> None:
-        """群聊消息接口没有 stream/prompt_keyboard/action_button 字段。"""
-        for seg_type in ("stream", "prompt_keyboard", "action_button"):
+        """群聊消息接口没有 stream/prompt_keyboard/action_button/input_notify 字段。"""
+        for seg_type in (
+            "stream",
+            "prompt_keyboard",
+            "action_button",
+            "input_notify",
+        ):
             if message[seg_type]:
                 raise MessageSegmentConflict(
                     f"群聊消息不支持 {seg_type} 段：QQ 官方群聊消息接口没有"
@@ -546,6 +557,8 @@ class Bot(BaseBot):
             "ark",
             "reference",
             "keyboard",
+            "card",
+            "input_notify",
             "stream",
             "prompt_keyboard",
             "action_button",
@@ -645,6 +658,45 @@ class Bot(BaseBot):
             )
 
     @staticmethod
+    def _check_card_and_input_notify_conflicts(message: Message) -> None:
+        """card（msg_type=8）和 input_notify（msg_type=6）各自独占消息内容。"""
+        media_segs = (
+            message["image"]
+            + message["video"]
+            + message["audio"]
+            + message["file"]
+            + message["file_image"]
+            + message["file_video"]
+            + message["file_audio"]
+            + message["file_file"]
+        )
+        card_segs = message["card"]
+        input_notify_segs = message["input_notify"]
+
+        def other_content() -> bool:
+            return bool(
+                message["text"]
+                or message["markdown"]
+                or message["ark"]
+                or message["embed"]
+                or message["keyboard"]
+                or message["prompt_keyboard"]
+                or message["action_button"]
+                or media_segs
+            )
+
+        if card_segs and other_content():
+            raise MessageSegmentConflict(
+                "card 段不能与其他内容段混排：QQ 官方 API 发送 card 消息时"
+                " msg_type=8，content 等字段必须为空"
+            )
+        if input_notify_segs and (message["card"] or other_content()):
+            raise MessageSegmentConflict(
+                "input_notify 段不能与其他内容段混排：QQ 官方 API 使用"
+                " msg_type=6 单独发送输入中状态"
+            )
+
+    @staticmethod
     def _merge_markdown_with_tags(message: Message) -> Message:
         """把纯 content 形式的 markdown 段（可能不止一个）与结构化标签段按消息里
         的原始顺序合并成一个 markdown 段；没有需要合并的场景时原样返回。
@@ -676,6 +728,7 @@ class Bot(BaseBot):
         Bot._check_duplicate_segments(message)
         Bot._check_markdown_text_ark_conflicts(message)
         Bot._check_media_conflicts(message)
+        Bot._check_card_and_input_notify_conflicts(message)
         Bot._check_keyboard_requires_markdown(message, is_group=is_group)
         return Bot._merge_markdown_with_tags(message)
 
@@ -727,13 +780,18 @@ class Bot(BaseBot):
         msg_seq: int | None = None,
         event_id: str | None = None,
         msg_ref_id: str | None = None,
+        is_wakeup: bool | None = None,
     ) -> PostC2CMessagesReturn | PostC2CFilesReturn:
         message = self._prepare_message(message)
         message = self._resolve_message_conflicts(message, is_group=False)
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=False
         )
-        if kwargs.get("embed"):
+        if kwargs.get("card"):
+            msg_type = 8
+        elif kwargs.get("input_notify"):
+            msg_type = 6
+        elif kwargs.get("embed"):
             msg_type = 4
         elif kwargs.get("ark"):
             msg_type = 3
@@ -780,6 +838,7 @@ class Bot(BaseBot):
             msg_id=msg_id,
             msg_seq=msg_seq,
             event_id=event_id,
+            is_wakeup=is_wakeup,
             **kwargs,
         )
 
@@ -797,7 +856,9 @@ class Bot(BaseBot):
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=False
         )
-        if kwargs.get("embed"):
+        if kwargs.get("card"):
+            msg_type = 8
+        elif kwargs.get("embed"):
             msg_type = 4
         elif kwargs.get("ark"):
             msg_type = 3
@@ -2065,7 +2126,7 @@ class Bot(BaseBot):
         self,
         *,
         openid: str,
-        msg_type: Literal[0, 1, 2, 3, 4, 7],
+        msg_type: Literal[0, 1, 2, 3, 4, 6, 7, 8],
         content: str | None = None,
         markdown: MessageMarkdown | None = None,
         keyboard: MessageKeyboard | None = None,
@@ -2077,6 +2138,9 @@ class Bot(BaseBot):
         stream: MessageStream | None = None,
         prompt_keyboard: MessagePromptKeyboard | None = None,
         action_button: MessageActionButton | None = None,
+        card: MessageCard | None = None,
+        input_notify: InputNotify | None = None,
+        is_wakeup: bool | None = None,
         event_id: str | None = None,
         msg_id: str | None = None,
         msg_seq: int | None = None,
@@ -2125,6 +2189,13 @@ class Bot(BaseBot):
                     if action_button is not None
                     else None
                 ),
+                "card": (card.dict(exclude_none=True) if card is not None else None),
+                "input_notify": (
+                    input_notify.dict(exclude_none=True)
+                    if input_notify is not None
+                    else None
+                ),
+                "is_wakeup": is_wakeup,
                 "event_id": event_id,
                 "msg_id": msg_id,
                 "msg_seq": msg_seq,
@@ -2316,7 +2387,7 @@ class Bot(BaseBot):
         self,
         *,
         group_openid: str,
-        msg_type: Literal[0, 1, 2, 3, 4, 7],
+        msg_type: Literal[0, 1, 2, 3, 4, 7, 8],
         content: str | None = None,
         markdown: MessageMarkdown | None = None,
         keyboard: MessageKeyboard | None = None,
@@ -2325,6 +2396,7 @@ class Bot(BaseBot):
         embed: MessageEmbed | None = None,
         image: None = None,
         message_reference: MessageReference | None = None,
+        card: MessageCard | None = None,
         event_id: str | None = None,
         msg_id: str | None = None,
         msg_seq: int | None = None,
@@ -2370,6 +2442,9 @@ class Bot(BaseBot):
                         message_reference.dict(exclude_none=True)
                         if message_reference is not None
                         else None
+                    ),
+                    "card": (
+                        card.dict(exclude_none=True) if card is not None else None
                     ),
                     "event_id": event_id,
                     "msg_id": msg_id,

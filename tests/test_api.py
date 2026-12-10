@@ -10,7 +10,13 @@ from nonebot.adapters.qq.bot import Bot
 from nonebot.adapters.qq.config import BotInfo
 from nonebot.adapters.qq.event import C2CMsgReceiveEvent, GroupMsgReceiveEvent
 from nonebot.adapters.qq.message import MessageSegment
-from nonebot.adapters.qq.models import Channel
+from nonebot.adapters.qq.models import (
+    Channel,
+    InputNotify,
+    MessageCard,
+    MessageCardContent,
+    MessageMarkdown,
+)
 
 
 class CapturingAdapter:
@@ -104,6 +110,7 @@ def test_channel_parses_string_permissions():
     assert channel.permissions == "0"
 
 
+<<<<<<< HEAD
 GUILD_MESSAGE_RESPONSE = {
     "id": "MESSAGE",
     "channel_id": "CHANNEL",
@@ -166,3 +173,65 @@ async def test_send_to_dms_drops_unsupported_stream_field():
 
     assert adapter.requests[-1].url.path == "/dms/GUILD/messages"
     assert "stream" not in adapter.requests[-1].json
+
+
+def _card() -> MessageCard:
+    return MessageCard(
+        type="tuwen",
+        content=MessageCardContent(
+            title="标题",
+            description="描述",
+            url="https://example.com",
+            pic_url="https://example.com/a.png",
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_send_to_c2c_card_sets_msg_type_8():
+    bot, adapter = create_bot()
+
+    await bot.send_to_c2c(openid="USER", message=MessageSegment.card(_card()))
+
+    data = adapter.requests[-1].json
+    assert data["msg_type"] == 8
+    assert data["card"]["type"] == "tuwen"
+    assert "content" not in data
+
+
+@pytest.mark.asyncio
+async def test_send_to_c2c_input_notify_sets_msg_type_6():
+    bot, adapter = create_bot()
+
+    await bot.send_to_c2c(
+        openid="USER",
+        message=MessageSegment.input_notify(
+            InputNotify(input_type=1, input_second=30)
+        ),
+        is_wakeup=True,
+    )
+
+    data = adapter.requests[-1].json
+    assert data["msg_type"] == 6
+    assert data["input_notify"] == {"input_type": 1, "input_second": 30}
+    assert data["is_wakeup"] is True
+
+
+@pytest.mark.asyncio
+async def test_send_to_group_card_sets_msg_type_8():
+    bot, adapter = create_bot()
+
+    await bot.send_to_group(group_openid="GROUP", message=MessageSegment.card(_card()))
+
+    data = adapter.requests[-1].json
+    assert data["msg_type"] == 8
+    assert data["card"]["type"] == "tuwen"
+
+
+def test_force_verify_image_resource_is_serialized():
+    markdown = MessageMarkdown(content="# hi", force_verify_image_resource=True)
+
+    assert markdown.dict(exclude_none=True) == {
+        "content": "# hi",
+        "force_verify_image_resource": True,
+    }

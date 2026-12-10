@@ -16,8 +16,10 @@ from .models import Attachment as QQAttachment
 from .models import (
     GroupMentionEveryone,
     GroupMentionUser,
+    InputNotify,
     MessageActionButton,
     MessageArk,
+    MessageCard,
     MessageEmbed,
     MessageKeyboard,
     MessageMarkdown,
@@ -160,6 +162,14 @@ class MessageSegment(BaseMessageSegment["Message"]):
     @staticmethod
     def keyboard(keyboard: MessageKeyboard) -> "Keyboard":
         return Keyboard("keyboard", data={"keyboard": keyboard})
+
+    @staticmethod
+    def card(card: MessageCard) -> "Card":
+        return Card("card", data={"card": card})
+
+    @staticmethod
+    def input_notify(input_notify: InputNotify) -> "InputNotifySegment":
+        return InputNotifySegment("input_notify", data={"input_notify": input_notify})
 
     @overload
     @staticmethod
@@ -511,6 +521,63 @@ class Keyboard(MessageSegment):
         return instance
 
 
+class _CardData(TypedDict):
+    card: MessageCard
+
+
+@dataclass
+class Card(MessageSegment):
+    if TYPE_CHECKING:
+        data: _CardData
+
+    @override
+    def __str__(self) -> str:
+        return f"<card:{self.data['card']!r}>"
+
+    @classmethod
+    @override
+    def _validate(cls, value) -> Self:
+        instance = super()._validate(value)
+        if "card" not in instance.data:
+            raise ValueError(
+                f"Expected dict with 'card' in 'data' for Card, got {value}"
+            )
+        if not isinstance(card := instance.data["card"], MessageCard):
+            instance.data["card"] = type_validate_python(MessageCard, card)
+        return instance
+
+
+class _InputNotifyData(TypedDict):
+    input_notify: InputNotify
+
+
+@dataclass
+class InputNotifySegment(MessageSegment):
+    if TYPE_CHECKING:
+        data: _InputNotifyData
+
+    @override
+    def __str__(self) -> str:
+        return f"<input_notify:{self.data['input_notify']!r}>"
+
+    @classmethod
+    @override
+    def _validate(cls, value) -> Self:
+        instance = super()._validate(value)
+        if "input_notify" not in instance.data:
+            raise ValueError(
+                f"Expected dict with 'input_notify' in 'data' for InputNotifySegment,"
+                f" got {value}"
+            )
+        if not isinstance(
+            input_notify := instance.data["input_notify"], InputNotify
+        ):
+            instance.data["input_notify"] = type_validate_python(
+                InputNotify, input_notify
+            )
+        return instance
+
+
 SEGMENT_TYPE_MAP: dict[str, type[MessageSegment]] = {
     "text": Text,
     "emoji": Emoji,
@@ -530,6 +597,8 @@ SEGMENT_TYPE_MAP: dict[str, type[MessageSegment]] = {
     "embed": Embed,
     "markdown": Markdown,
     "keyboard": Keyboard,
+    "card": Card,
+    "input_notify": InputNotifySegment,
     "reference": Reference,
 }
 
