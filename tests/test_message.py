@@ -106,6 +106,10 @@ def test_voice_attachment_is_audio_with_asr_fields():
             Attachment(
                 content_type="voice",
                 url="https://example.com/voice.silk",
+                filename="voice.silk",
+                width=1,
+                height=2,
+                size=3,
                 voice_wav_url="https://example.com/voice.wav",
                 asr_refer_text="你好",
             )
@@ -119,6 +123,10 @@ def test_voice_attachment_is_audio_with_asr_fields():
             "audio",
             {
                 "url": "https://example.com/voice.silk",
+                "filename": "voice.silk",
+                "width": 1,
+                "height": 2,
+                "size": 3,
                 "voice_wav_url": "https://example.com/voice.wav",
                 "asr_refer_text": "你好",
             },

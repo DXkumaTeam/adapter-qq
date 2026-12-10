@@ -662,6 +662,10 @@ class Message(BaseMessage[MessageSegment]):
                     data=exclude_none(
                         {
                             "url": seg.url,
+                            "filename": seg.filename,
+                            "width": seg.width,
+                            "height": seg.height,
+                            "size": seg.size,
                             "voice_wav_url": seg.voice_wav_url,
                             "asr_refer_text": seg.asr_refer_text,
                         }
