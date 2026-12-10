@@ -2286,17 +2286,13 @@ class Bot(BaseBot):
         *,
         file_name: str,
         file_size: int,
-        content_type: Literal[
-            "image/png", "image/jpeg", "image/gif", "image/webp"
-        ],
+        content_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"],
         md5: str,
         sha1: str,
     ) -> MediaImagePrepareReturn:
         request = Request(
             "POST",
-            self.adapter.get_api_base().joinpath(
-                "v2", "media-images", "prepare"
-            ),
+            self.adapter.get_api_base().joinpath("v2", "media-images", "prepare"),
             json={
                 "file_name": file_name,
                 "file_size": file_size,
@@ -2310,8 +2306,19 @@ class Bot(BaseBot):
         )
 
     @API
-    async def put_media_image(self, *, presigned_url: str, data: bytes) -> None:
-        request = Request("PUT", presigned_url, content=data)
+    async def put_media_image(
+        self,
+        *,
+        presigned_url: str,
+        data: bytes,
+        content_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"],
+    ) -> None:
+        request = Request(
+            "PUT",
+            presigned_url,
+            headers={"Content-Type": content_type},
+            content=data,
+        )
         return await self._request(request)
 
     @API
@@ -2320,9 +2327,7 @@ class Bot(BaseBot):
     ) -> MediaImageCompleteReturn:
         request = Request(
             "POST",
-            self.adapter.get_api_base().joinpath(
-                "v2", "media-images", "complete"
-            ),
+            self.adapter.get_api_base().joinpath("v2", "media-images", "complete"),
             json={"upload_id": upload_id, "md5": md5},
         )
         return type_validate_python(
@@ -2354,9 +2359,7 @@ class Bot(BaseBot):
         self,
         *,
         file_name: str,
-        content_type: Literal[
-            "image/png", "image/jpeg", "image/gif", "image/webp"
-        ],
+        content_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"],
         data: bytes,
     ) -> MediaImageCompleteReturn:
         """完整上传一张素材图片，返回可写入 Markdown 的 qqbot-media URL。"""
@@ -2367,7 +2370,11 @@ class Bot(BaseBot):
             md5=hashlib.md5(data).hexdigest(),
             sha1=hashlib.sha1(data).hexdigest(),
         )
-        await self.put_media_image(presigned_url=prepare.presigned_url, data=data)
+        await self.put_media_image(
+            presigned_url=prepare.presigned_url,
+            data=data,
+            content_type=content_type,
+        )
         return await self.post_media_image_complete(
             upload_id=prepare.upload_id, md5=hashlib.md5(data).hexdigest()
         )
