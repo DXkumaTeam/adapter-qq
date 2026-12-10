@@ -910,7 +910,14 @@ class Message(BaseMessage[MessageSegment]):
             seg.data["text"] if not escape_text and seg.type == "text" else str(seg)
             for seg in self
             if seg.type
-            in ("text", "emoji", "mention_user", "mention_everyone", "mention_channel")
+            in (
+                "text",
+                "emoji",
+                "mention_user",
+                "mention_everyone",
+                "mention_channel",
+                "ark_data",
+            )
         )
 
     @override

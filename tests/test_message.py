@@ -339,3 +339,17 @@ def test_nested_chat_record_elements_are_flattened():
     result = Message.from_qq_message(message)
 
     assert "".join(seg.data["text"] for seg in result["text"]) == "outernested"
+
+
+def test_ark_data_is_included_in_extracted_content():
+    message = Message.from_qq_message(
+        QQMessage(
+            id="1",
+            content="",
+            timestamp="2024-01-01T00:00:00+00:00",
+            message_type=3,
+            ark_data={"ark_name": "小程序"},
+        )
+    )
+
+    assert message.extract_content() == "<ark_data:小程序>"
