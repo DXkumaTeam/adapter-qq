@@ -259,6 +259,15 @@ async def test_send_to_group_card_sets_msg_type_8():
     assert data["card"]["type"] == "tuwen"
 
 
+@pytest.mark.asyncio
+async def test_input_notify_segment_is_rejected_in_group():
+    bot, _ = create_bot()
+    message = MessageSegment.input_notify(InputNotify())
+
+    with pytest.raises(MessageSegmentConflict, match="input_notify"):
+        await bot.send_to_group(group_openid="GROUP", message=message)
+
+
 def test_force_verify_image_resource_is_serialized():
     markdown = MessageMarkdown(content="# hi", force_verify_image_resource=True)
 
