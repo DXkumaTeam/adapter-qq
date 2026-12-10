@@ -569,3 +569,18 @@ def test_handle_response_accepts_zero_err_code():
     assert bot._handle_response(
         Response(200, content='{"err_code": 0, "id": "x"}')
     ) == {"err_code": 0, "id": "x"}
+
+
+def test_handle_response_falls_back_to_code_field():
+    bot, _ = create_bot()
+
+    with pytest.raises(ActionFailed) as exc_info:
+        bot._handle_response(Response(200, content='{"code": 40093001}'))
+
+    assert exc_info.value.code == 40093001
+
+
+def test_handle_response_empty_2xx_returns_none():
+    bot, _ = create_bot()
+
+    assert bot._handle_response(Response(204)) is None
