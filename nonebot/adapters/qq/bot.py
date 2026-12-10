@@ -1076,7 +1076,7 @@ class Bot(BaseBot):
                     "parent_id": parent_id,
                     "private_type": private_type,
                     "private_user_ids": private_user_ids,
-                    "speaking_permission": speak_permission,
+                    "speak_permission": speak_permission,
                     "application_id": application_id,
                 }
             ),
@@ -1108,7 +1108,7 @@ class Bot(BaseBot):
                     "position": position,
                     "parent_id": parent_id,
                     "private_type": private_type,
-                    "speaking_permission": speak_permission,
+                    "speak_permission": speak_permission,
                     "application_id": application_id,
                 }
             ),
