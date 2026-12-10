@@ -105,6 +105,7 @@ from .models import (
     MessageReference,
     MessageSetting,
     MessageStream,
+    OnlineNumsReturn,
     Panel,
     PanelListReturn,
     PanelRecord,
@@ -1288,6 +1289,14 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath("channels", channel_id),
         )
         return type_validate_python(Channel, await self._request(request))
+
+    @API
+    async def get_channel_online_nums(self, *, channel_id: str) -> OnlineNumsReturn:
+        request = Request(
+            "GET",
+            self.adapter.get_api_base().joinpath("channels", channel_id, "online_nums"),
+        )
+        return type_validate_python(OnlineNumsReturn, await self._request(request))
 
     @API
     async def post_channels(

@@ -740,3 +740,13 @@ async def test_send_replies_to_forum_thread_event():
     request = adapter.requests[-1]
     assert request.url.path == "/channels/CHANNEL/messages"
     assert request.json["event_id"] == "EVENT"
+
+
+@pytest.mark.asyncio
+async def test_get_channel_online_nums():
+    bot, adapter = create_bot({"online_nums": 42})
+
+    result = await bot.get_channel_online_nums(channel_id="CHANNEL")
+
+    assert adapter.requests[-1].url.path == "/channels/CHANNEL/online_nums"
+    assert result.online_nums == 42
