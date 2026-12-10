@@ -524,6 +524,14 @@ class Bot(BaseBot):
         return kwargs
 
     @staticmethod
+    def _check_empty_message(message: Message) -> None:
+        if not message or all(
+            seg.type == "text" and not seg.data.get("text", "").strip()
+            for seg in message
+        ):
+            raise MessageSegmentConflict("消息不能为空")
+
+    @staticmethod
     def _check_guild_media(message: Message) -> None:
         """子频道/DMS 接口只能通过 image/file_image 发送图片。"""
         unsupported = (
@@ -882,6 +890,7 @@ class Bot(BaseBot):
                 "is_wakeup 不能与 msg_id/event_id 同时使用：主动唤醒与被动回复互斥"
             )
         message = self._prepare_message(message)
+        self._check_empty_message(message)
         message = self._resolve_message_conflicts(message, is_group=False)
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=True
@@ -956,6 +965,7 @@ class Bot(BaseBot):
         msg_ref_id: str | None = None,
     ) -> PostGroupMessagesReturn | PostGroupFilesReturn:
         message = self._prepare_message(message)
+        self._check_empty_message(message)
         message = self._resolve_message_conflicts(message, is_group=True)
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=True

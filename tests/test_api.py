@@ -1185,3 +1185,19 @@ async def test_post_panel_validates_scope_target_combination():
             user_openids=["U"],
             group_openids=["G"],
         )
+
+
+@pytest.mark.asyncio
+async def test_c2c_rejects_empty_message():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="不能为空"):
+        await bot.send_to_c2c(openid="USER", message="  ")
+
+
+@pytest.mark.asyncio
+async def test_group_rejects_empty_message():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="不能为空"):
+        await bot.send_to_group(group_openid="GROUP", message="")
