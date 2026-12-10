@@ -15,6 +15,7 @@ from .models import (
     Channel,
     ForumAuditResult,
     ForumSourceInfo,
+    FriendAddAuthor,
     FriendAuthor,
     GroupMemberAuthor,
     Guild,
@@ -665,6 +666,10 @@ class FriendRobotEvent(NoticeEvent):
 @register_event_class
 class FriendAddEvent(FriendRobotEvent):
     __type__ = EventType.FRIEND_ADD
+    scene: int | None = None
+    scene_param: str | None = None
+    author: FriendAddAuthor | None = None
+    short_code: str | None = None
 
 
 @register_event_class
