@@ -2,6 +2,7 @@ from nonebot.compat import type_validate_python
 
 from nonebot.adapters.qq import Adapter
 from nonebot.adapters.qq.event import (
+    FriendAddEvent,
     GroupAddRobotEvent,
     GroupMemberRemoveEvent,
     GroupMessageCreateEvent,
@@ -141,3 +142,23 @@ def test_interaction_event_keeps_new_resolved_fields():
     assert event.data.resolved.message_scene.ext == ["disable_net_search=1"]
     assert event.data.resolved.authorize_data is not None
     assert event.data.resolved.authorize_data.scope == "c2c_push"
+
+
+def test_friend_add_event_keeps_scene_and_author():
+    event = type_validate_python(
+        FriendAddEvent,
+        {
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "openid": "USER",
+            "scene": 2004,
+            "scene_param": "CALLBACK",
+            "author": {"union_openid": "UNION"},
+            "short_code": "SHORT",
+        },
+    )
+
+    assert event.scene == 2004
+    assert event.scene_param == "CALLBACK"
+    assert event.author is not None
+    assert event.author.union_openid == "UNION"
+    assert event.short_code == "SHORT"

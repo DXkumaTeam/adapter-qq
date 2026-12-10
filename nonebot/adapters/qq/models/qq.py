@@ -15,6 +15,10 @@ class FriendAuthor(BaseModel):
     bot: bool = False
 
 
+class FriendAddAuthor(BaseModel):
+    union_openid: str | None = None
+
+
 class GroupMemberAuthor(BaseModel):
     id: str
     bot: bool
@@ -501,6 +505,7 @@ __all__ = [
     "AutoApproved",
     "BatchRemoveMembersReturn",
     "BlacklistUser",
+    "FriendAddAuthor",
     "FriendAuthor",
     "GenerateUrlLinkData",
     "GenerateUrlLinkReturn",
