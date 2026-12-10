@@ -276,3 +276,16 @@ async def test_input_notify_rejects_emoji_segment():
             message=MessageSegment.input_notify(InputNotify())
             + MessageSegment.emoji("1"),
         )
+
+
+@pytest.mark.asyncio
+async def test_card_allows_keyboard_segment():
+    bot, adapter = create_bot({"id": "MESSAGE"})
+
+    await bot.send_to_c2c(
+        openid="USER",
+        message=MessageSegment.card(_card())
+        + MessageSegment.keyboard(MessageKeyboard(content=InlineKeyboard())),
+    )
+
+    assert adapter.requests[-1].json["msg_type"] == 8

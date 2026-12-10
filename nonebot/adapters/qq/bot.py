@@ -641,7 +641,8 @@ class Bot(BaseBot):
         msg_type=2，而 markdown 字段在 msg_type=2 时必填，单独使用会导致请求
         缺少必填字段。
         """
-        markdown_dependents = message["keyboard"]
+        # card 消息允许附带 keyboard，不要求 markdown
+        markdown_dependents = Message() if message["card"] else message["keyboard"]
         if not is_group:
             markdown_dependents = (
                 markdown_dependents
@@ -671,7 +672,7 @@ class Bot(BaseBot):
         card_segs = message["card"]
         input_notify_segs = message["input_notify"]
 
-        def other_content() -> bool:
+        def other_content(include_keyboard: bool = True) -> bool:
             return bool(
                 message["text"]
                 or message["mention_user"]
@@ -681,13 +682,14 @@ class Bot(BaseBot):
                 or message["markdown"]
                 or message["ark"]
                 or message["embed"]
-                or message["keyboard"]
+                or (include_keyboard and message["keyboard"])
                 or message["prompt_keyboard"]
                 or message["action_button"]
                 or media_segs
             )
 
-        if card_segs and other_content():
+        # 卡片文档字段表允许选填 keyboard，示例未带；放宽为可与 keyboard 同发
+        if card_segs and other_content(include_keyboard=False):
             raise MessageSegmentConflict(
                 "card 段不能与其他内容段混排：QQ 官方 API 发送 card 消息时"
                 " msg_type=8，content 等字段必须为空"
