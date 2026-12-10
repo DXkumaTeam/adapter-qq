@@ -14,6 +14,7 @@ from nonebot.adapters.qq.models import (
     Panel,
     PanelItem,
     PanelRecord,
+    SubMenuItem,
 )
 
 
@@ -233,3 +234,42 @@ async def test_put_panel_target_requires_openids():
 
     with pytest.raises(ValueError, match="至少提供一个"):
         await bot.put_panel_target(panel_id="PANEL", op="add")
+
+
+def test_sub_menu_name_counts_chinese_as_two():
+    SubMenuItem(name="一二三四五六七")
+    with pytest.raises(ValueError, match="1-14"):
+        SubMenuItem(name="一二三四五六七八")
+
+
+def test_panel_item_and_remark_limits():
+    with pytest.raises(ValueError, match="14"):
+        PanelItem(name="一" * 8)
+    with pytest.raises(ValueError, match="30"):
+        PanelItem(desc="一" * 16)
+    with pytest.raises(ValueError, match="255"):
+        Panel(remark="x" * 256)
+
+
+@pytest.mark.asyncio
+async def test_get_panels_validates_limit():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="1-50"):
+        await bot.get_panels(scope="c2c", limit=51)
+
+
+@pytest.mark.asyncio
+async def test_post_panel_validates_scope_target_combination():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="仅支持"):
+        await bot.post_panel(scope="channel", panel=Panel(), target_type="specific")
+    with pytest.raises(ValueError, match="仅适用于"):
+        await bot.post_panel(
+            scope="group",
+            panel=Panel(),
+            target_type="specific",
+            user_openids=["U"],
+            group_openids=["G"],
+        )

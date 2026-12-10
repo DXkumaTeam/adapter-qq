@@ -1057,6 +1057,8 @@ class Bot(BaseBot):
         cursor: str | None = None,
         limit: int | None = None,
     ) -> PanelListReturn:
+        if limit is not None and not 1 <= limit <= 50:
+            raise ValueError("limit 必须为 1-50")
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath("v2", "panels"),
@@ -1077,10 +1079,21 @@ class Bot(BaseBot):
         for openids in (user_openids, group_openids):
             if openids is not None and len(openids) > 20:
                 raise ValueError("openid 列表每次不能超过 20 个")
+        if scope in ("channel", "dm") and target_type == "specific":
+            raise ValueError("channel/dm 场景仅支持 target_type=all")
         if target_type == "all" and (user_openids or group_openids):
             raise ValueError("target_type=all 时不能提供 openid 列表")
-        if target_type == "specific" and not (user_openids or group_openids):
-            raise ValueError("target_type=specific 时必须提供 openid 列表")
+        if target_type == "specific":
+            if scope == "c2c" and not user_openids:
+                raise ValueError("c2c 场景 target_type=specific 必须提供 user_openids")
+            if scope == "group" and not group_openids:
+                raise ValueError(
+                    "group 场景 target_type=specific 必须提供 group_openids"
+                )
+        if user_openids and scope != "c2c":
+            raise ValueError("user_openids 仅适用于 c2c 场景")
+        if group_openids and scope != "group":
+            raise ValueError("group_openids 仅适用于 group 场景")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("v2", "panels"),
