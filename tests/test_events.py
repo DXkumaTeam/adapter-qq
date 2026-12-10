@@ -6,6 +6,9 @@ from nonebot.adapters.qq.event import (
     GroupAddRobotEvent,
     GroupMemberRemoveEvent,
     GroupMessageCreateEvent,
+    GuildCreateEvent,
+    GuildDeleteEvent,
+    GuildUpdateEvent,
     InteractionCreateEvent,
     SubscribeMessageStatusEvent,
 )
@@ -162,3 +165,34 @@ def test_friend_add_event_keeps_scene_and_author():
     assert event.author is not None
     assert event.author.union_openid == "UNION"
     assert event.short_code == "SHORT"
+
+
+def _guild_payload() -> dict:
+    return {
+        "id": "123456789012345678",
+        "name": "测试频道",
+        "icon": "https://example.com/icon.png",
+        "owner_id": "123456789012345678",
+        "member_count": 10,
+        "max_members": 1000,
+        "description": "频道描述",
+    }
+
+
+def test_guild_events_parse_without_owner_field():
+    for event_class in (GuildCreateEvent, GuildUpdateEvent, GuildDeleteEvent):
+        event = type_validate_python(event_class, _guild_payload())
+        assert event.owner is None
+        assert event.joined_at is None
+        assert event.op_user_id is None
+
+
+def test_guild_delete_event_parses_joined_at_and_op_user():
+    payload = _guild_payload()
+    payload["op_user_id"] = "OPERATOR"
+    payload["joined_at"] = "2024-01-01T00:00:00+00:00"
+
+    event = type_validate_python(GuildDeleteEvent, payload)
+
+    assert event.op_user_id == "OPERATOR"
+    assert event.joined_at is not None
