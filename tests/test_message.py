@@ -30,6 +30,21 @@ def test_construct_recognizes_new_mention_everyone_tag():
     ]
 
 
+def test_construct_recognizes_emoji_tag():
+    message = Message("hi<emoji:4>")
+
+    assert [(seg.type, seg.data) for seg in message] == [
+        ("text", {"text": "hi"}),
+        ("emoji", {"id": "4"}),
+    ]
+
+
+def test_construct_recognizes_emoji_only_message():
+    message = Message("<emoji:4>")
+
+    assert [(seg.type, seg.data) for seg in message] == [("emoji", {"id": "4"})]
+
+
 def test_construct_still_recognizes_legacy_at_tags():
     # 旧版协议文档标注“即将弃用”，发送侧已切换新格式，但接收侧保留兜底识别
     message = Message("<@all>hi <@123>")
