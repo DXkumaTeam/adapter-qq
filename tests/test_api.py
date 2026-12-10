@@ -7,6 +7,7 @@ import pytest
 
 from nonebot.adapters.qq.bot import Bot
 from nonebot.adapters.qq.config import BotInfo
+from nonebot.adapters.qq.exception import MessageSegmentConflict
 from nonebot.adapters.qq.message import MessageSegment
 from nonebot.adapters.qq.models import Channel, MessageMarkdown
 
@@ -141,6 +142,42 @@ async def test_c2c_stream_segment_routes_to_stream_api():
     assert request.json["input_state"] == 1
     assert request.json["index"] == 0
     assert request.json["content_type"] == "text"
+
+
+@pytest.mark.asyncio
+async def test_c2c_stream_rejects_other_segments():
+    bot, _ = create_bot({"id": "STREAM"})
+
+    with pytest.raises(MessageSegmentConflict, match="只能与 text/markdown"):
+        await bot.send_to_c2c(
+            openid="USER",
+            message=MessageSegment.stream(1, None, 0)
+            + MessageSegment.image("https://example.com/a.png"),
+        )
+
+
+@pytest.mark.asyncio
+async def test_c2c_stream_allows_wakeup_with_msg_id():
+    bot, adapter = create_bot({"id": "STREAM"})
+
+    await bot.send_to_c2c(
+        openid="USER",
+        message=MessageSegment.text("hi") + MessageSegment.stream(1, None, 0),
+        msg_id="MSG",
+        is_wakeup=True,
+    )
+
+    data = adapter.requests[-1].json
+    assert data["is_wakeup"] is True
+    assert data["msg_id"] == "MSG"
+
+
+@pytest.mark.asyncio
+async def test_c2c_non_stream_still_rejects_wakeup_with_msg_id():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="is_wakeup"):
+        await bot.send_to_c2c(openid="USER", message="hi", msg_id="MSG", is_wakeup=True)
 
 
 @pytest.mark.asyncio

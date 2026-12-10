@@ -720,6 +720,7 @@ class Bot(BaseBot):
         msg_seq: int | None = None,
         event_id: str | None = None,
         msg_ref_id: str | None = None,
+        is_wakeup: bool | None = None,
     ) -> PostC2CMessagesReturn | PostC2CFilesReturn:
         message = self._prepare_message(message)
         message = self._resolve_message_conflicts(message, is_group=False)
@@ -727,7 +728,30 @@ class Bot(BaseBot):
             message=message, msg_ref_id=msg_ref_id, escape_text=False
         )
         if stream := kwargs.pop("stream", None):
-            # stream 段走独立的流式消息接口，普通 messages 接口没有该字段
+            # stream 段走独立的流式消息接口，该接口只有 content_raw 字段
+            unsupported = (
+                message["card"]
+                or message["ark"]
+                or message["embed"]
+                or message["input_notify"]
+                or message["keyboard"]
+                or message["prompt_keyboard"]
+                or message["action_button"]
+                or message["reference"]
+                or message["image"]
+                or message["audio"]
+                or message["video"]
+                or message["file"]
+                or message["file_image"]
+                or message["file_audio"]
+                or message["file_video"]
+                or message["file_file"]
+            )
+            if unsupported:
+                raise MessageSegmentConflict(
+                    "stream 段只能与 text/markdown 一起使用：流式消息接口没有"
+                    " 卡片/ark/embed/input_notify/键盘/媒体字段"
+                )
             markdown = kwargs.get("markdown")
             return await self.post_stream_messages(
                 openid=openid,
@@ -743,6 +767,13 @@ class Bot(BaseBot):
                 event_id=event_id,
                 msg_id=msg_id,
                 msg_seq=msg_seq,
+                is_wakeup=is_wakeup,
+            )
+        # 普通消息接口的主动唤醒与被动回复互斥；流式接口允许 is_wakeup 搭配
+        # msg_id（文档：is_wakeup=true 时跳过有效期校验）。
+        if is_wakeup and (msg_id or event_id):
+            raise MessageSegmentConflict(
+                "is_wakeup 不能与 msg_id/event_id 同时使用：主动唤醒与被动回复互斥"
             )
         if kwargs.get("embed"):
             msg_type = 4
