@@ -75,6 +75,9 @@ from .models import (
     Guild,
     JoinRequestListReturn,
     Media,
+    MediaImageCompleteReturn,
+    MediaImageListReturn,
+    MediaImagePrepareReturn,
     Member,
     MemberBlacklistOpReturn,
     MessageActionButton,
@@ -2275,6 +2278,99 @@ class Bot(BaseBot):
             },
         )
         return await self._request(request)
+
+    # Media material API
+    @API
+    async def post_media_image_prepare(
+        self,
+        *,
+        file_name: str,
+        file_size: int,
+        content_type: Literal[
+            "image/png", "image/jpeg", "image/gif", "image/webp"
+        ],
+        md5: str,
+        sha1: str,
+    ) -> MediaImagePrepareReturn:
+        request = Request(
+            "POST",
+            self.adapter.get_api_base().joinpath(
+                "v2", "media-images", "prepare"
+            ),
+            json={
+                "file_name": file_name,
+                "file_size": file_size,
+                "content_type": content_type,
+                "md5": md5,
+                "sha1": sha1,
+            },
+        )
+        return type_validate_python(
+            MediaImagePrepareReturn, await self._request(request)
+        )
+
+    @API
+    async def put_media_image(self, *, presigned_url: str, data: bytes) -> None:
+        request = Request("PUT", presigned_url, content=data)
+        return await self._request(request)
+
+    @API
+    async def post_media_image_complete(
+        self, *, upload_id: str, md5: str
+    ) -> MediaImageCompleteReturn:
+        request = Request(
+            "POST",
+            self.adapter.get_api_base().joinpath(
+                "v2", "media-images", "complete"
+            ),
+            json={"upload_id": upload_id, "md5": md5},
+        )
+        return type_validate_python(
+            MediaImageCompleteReturn, await self._request(request)
+        )
+
+    @API
+    async def get_media_images(
+        self, *, cursor: str | None = None
+    ) -> MediaImageListReturn:
+        request = Request(
+            "GET",
+            self.adapter.get_api_base().joinpath("v2", "media-images"),
+            params=exclude_none({"cursor": cursor}),
+        )
+        return type_validate_python(MediaImageListReturn, await self._request(request))
+
+    @API
+    async def delete_media_image(self, *, image_id: str) -> None:
+        request = Request(
+            "DELETE",
+            self.adapter.get_api_base().joinpath(
+                "v2", "media-images", image_id, "delete"
+            ),
+        )
+        return await self._request(request)
+
+    async def upload_media_image(
+        self,
+        *,
+        file_name: str,
+        content_type: Literal[
+            "image/png", "image/jpeg", "image/gif", "image/webp"
+        ],
+        data: bytes,
+    ) -> MediaImageCompleteReturn:
+        """完整上传一张素材图片，返回可写入 Markdown 的 qqbot-media URL。"""
+        prepare = await self.post_media_image_prepare(
+            file_name=file_name,
+            file_size=len(data),
+            content_type=content_type,
+            md5=hashlib.md5(data).hexdigest(),
+            sha1=hashlib.sha1(data).hexdigest(),
+        )
+        await self.put_media_image(presigned_url=prepare.presigned_url, data=data)
+        return await self.post_media_image_complete(
+            upload_id=prepare.upload_id, md5=hashlib.md5(data).hexdigest()
+        )
 
     @API
     async def delete_c2c_message(self, *, openid: str, message_id: str) -> None:

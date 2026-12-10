@@ -99,3 +99,49 @@ def test_channel_parses_string_permissions():
     )
 
     assert channel.permissions == "0"
+
+
+@pytest.mark.asyncio
+async def test_media_image_prepare_complete_and_list():
+    bot, adapter = create_bot(
+        {
+            "upload_id": "UPLOAD",
+            "presigned_url": "https://upload.example.com/a.png",
+            "expires_in": 60,
+        }
+    )
+
+    prepare = await bot.post_media_image_prepare(
+        file_name="a.png",
+        file_size=4,
+        content_type="image/png",
+        md5="m" * 32,
+        sha1="s" * 40,
+    )
+    assert adapter.requests[-1].url.path == "/v2/media-images/prepare"
+    assert adapter.requests[-1].json["content_type"] == "image/png"
+    assert prepare.upload_id == "UPLOAD"
+
+    adapter.response_content = {
+        "image_id": "IMAGE",
+        "url": "qqbot-media://image/v1/token",
+        "ttl": 7776000,
+    }
+    completed = await bot.post_media_image_complete(
+        upload_id="UPLOAD", md5="m" * 32
+    )
+    assert completed.image_id == "IMAGE"
+    assert completed.url == "qqbot-media://image/v1/token"
+
+    adapter.response_content = {
+        "images": [{"image_id": "IMAGE", "url": "qqbot-media://image/v1/token"}],
+        "next_cursor": "",
+        "total": 1,
+    }
+    images = await bot.get_media_images()
+    assert adapter.requests[-1].url.path == "/v2/media-images"
+    assert images.total == 1
+
+    await bot.delete_media_image(image_id="IMAGE")
+    assert adapter.requests[-1].url.path == "/v2/media-images/IMAGE/delete"
+    assert adapter.requests[-1].method == "DELETE"
