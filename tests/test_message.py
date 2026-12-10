@@ -1,3 +1,6 @@
+from nonebot.compat import type_validate_python
+
+from nonebot.adapters.qq.event import GroupMessageCreateEvent
 from nonebot.adapters.qq.message import Message
 from nonebot.adapters.qq.models import GroupMentionEveryone, GroupMentionUser, QQMessage
 
@@ -91,3 +94,24 @@ def test_from_qq_message_still_handles_mention_user():
     assert len(ats) == 1
     assert ats[0].data["user_id"] == "123"
     assert ats[0].data["username"] == "alice"
+
+
+def test_group_message_event_group_id_is_optional():
+    # 文档事件体不再列出 group_id，缺少时不应导致事件解析失败
+    event = type_validate_python(
+        GroupMessageCreateEvent,
+        {
+            "id": "1",
+            "content": "hi",
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "author": {
+                "id": "SENDER",
+                "bot": False,
+                "member_openid": "SENDER",
+                "member_role": "member",
+            },
+            "group_openid": "GROUP",
+        },
+    )
+
+    assert event.group_id is None

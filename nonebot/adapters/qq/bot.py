@@ -25,6 +25,7 @@ from nonebot.adapters import Bot as BaseBot
 from .config import BotInfo
 from .event import (
     C2CMessageCreateEvent,
+    C2CMsgReceiveEvent,
     DirectMessageCreateEvent,
     Event,
     FriendAddEvent,
@@ -32,6 +33,7 @@ from .event import (
     GroupAtMessageCreateEvent,
     GroupMemberAddEvent,
     GroupMessageCreateEvent,
+    GroupMsgReceiveEvent,
     GuildMessageEvent,
     InteractionCreateEvent,
     QQMessageEvent,
@@ -685,11 +687,15 @@ class Bot(BaseBot):
         event_id: str | None = None,
     ) -> GuildMessage:
         message = self._prepare_message(message)
+        kwargs = self._extract_send_message(message=message, escape_text=True)
+        # 频道私信接口没有 stream/prompt_keyboard/action_button 字段
+        for key in ("stream", "prompt_keyboard", "action_button"):
+            kwargs.pop(key, None)
         return await self.post_dms_messages(
             guild_id=guild_id,
             msg_id=msg_id,
             event_id=event_id,
-            **self._extract_send_message(message=message, escape_text=True),
+            **kwargs,
             **self._extract_guild_image(message=message),
         )
 
@@ -701,11 +707,15 @@ class Bot(BaseBot):
         event_id: str | None = None,
     ) -> GuildMessage:
         message = self._prepare_message(message)
+        kwargs = self._extract_send_message(message=message, escape_text=True)
+        # 子频道消息接口没有 stream/prompt_keyboard/action_button 字段
+        for key in ("stream", "prompt_keyboard", "action_button"):
+            kwargs.pop(key, None)
         return await self.post_messages(
             channel_id=channel_id,
             msg_id=msg_id,
             event_id=event_id,
-            **self._extract_send_message(message=message, escape_text=True),
+            **kwargs,
             **self._extract_guild_image(message=message),
         )
 
@@ -890,6 +900,20 @@ class Bot(BaseBot):
                 msg_id=event.id,
                 msg_seq=event._reply_seq,
                 msg_ref_id=ref_idx,
+            )
+        elif isinstance(event, GroupMsgReceiveEvent):
+            # 文档允许 GROUP_MSG_RECEIVE 事件通过 event_id 被动回复
+            return await self.send_to_group(
+                group_openid=event.group_openid,
+                message=message,
+                event_id=event.event_id,
+            )
+        elif isinstance(event, C2CMsgReceiveEvent):
+            # 文档允许 C2C_MSG_RECEIVE 事件通过 event_id 被动回复
+            return await self.send_to_c2c(
+                openid=event.openid,
+                message=message,
+                event_id=event.event_id,
             )
         elif isinstance(event, InteractionCreateEvent):
             if gid := event.group_openid:

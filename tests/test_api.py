@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 from typing import Any
 
@@ -7,6 +8,8 @@ import pytest
 
 from nonebot.adapters.qq.bot import Bot
 from nonebot.adapters.qq.config import BotInfo
+from nonebot.adapters.qq.event import C2CMsgReceiveEvent, GroupMsgReceiveEvent
+from nonebot.adapters.qq.message import MessageSegment
 from nonebot.adapters.qq.models import Channel
 
 
@@ -99,3 +102,67 @@ def test_channel_parses_string_permissions():
     )
 
     assert channel.permissions == "0"
+
+
+GUILD_MESSAGE_RESPONSE = {
+    "id": "MESSAGE",
+    "channel_id": "CHANNEL",
+    "guild_id": "GUILD",
+    "author": {"id": "BOT"},
+}
+
+
+@pytest.mark.asyncio
+async def test_send_replies_to_c2c_msg_receive_event():
+    bot, adapter = create_bot()
+    event = C2CMsgReceiveEvent(
+        event_id="EVENT",
+        timestamp=datetime.now(timezone.utc),
+        openid="USER",
+    )
+
+    await bot.send(event, "hi")
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/v2/users/USER/messages"
+    assert request.json["content"] == "hi"
+    assert request.json["event_id"] == "EVENT"
+
+
+@pytest.mark.asyncio
+async def test_send_replies_to_group_msg_receive_event():
+    bot, adapter = create_bot()
+    event = GroupMsgReceiveEvent(
+        event_id="EVENT",
+        timestamp=datetime.now(timezone.utc),
+        group_openid="GROUP",
+        op_member_openid="OPERATOR",
+    )
+
+    await bot.send(event, "hi")
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/v2/groups/GROUP/messages"
+    assert request.json["content"] == "hi"
+    assert request.json["event_id"] == "EVENT"
+
+
+@pytest.mark.asyncio
+async def test_send_to_channel_drops_unsupported_stream_field():
+    bot, adapter = create_bot(GUILD_MESSAGE_RESPONSE)
+
+    await bot.send_to_channel(
+        channel_id="CHANNEL", message=MessageSegment.stream(1, None, 0)
+    )
+
+    assert "stream" not in adapter.requests[-1].json
+
+
+@pytest.mark.asyncio
+async def test_send_to_dms_drops_unsupported_stream_field():
+    bot, adapter = create_bot(GUILD_MESSAGE_RESPONSE)
+
+    await bot.send_to_dms(guild_id="GUILD", message=MessageSegment.stream(1, None, 0))
+
+    assert adapter.requests[-1].url.path == "/dms/GUILD/messages"
+    assert "stream" not in adapter.requests[-1].json

@@ -414,7 +414,7 @@ class GroupMessageCreateEvent(QQMessageEvent):
     __type__ = EventType.GROUP_MESSAGE_CREATE
 
     author: GroupMemberAuthor
-    group_id: str
+    group_id: str | None = None
     group_openid: str
 
     @override
