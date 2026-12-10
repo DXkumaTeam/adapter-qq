@@ -253,3 +253,26 @@ def test_keyboard_limits_rows_and_buttons():
         InlineKeyboard(rows=[InlineKeyboardRow() for _ in range(6)])
     with pytest.raises(ValueError, match="5"):
         InlineKeyboardRow(buttons=[Button() for _ in range(6)])
+
+
+@pytest.mark.asyncio
+async def test_card_rejects_mention_segment():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict):
+        await bot.send_to_c2c(
+            openid="USER",
+            message=MessageSegment.card(_card()) + MessageSegment.mention_user("USER"),
+        )
+
+
+@pytest.mark.asyncio
+async def test_input_notify_rejects_emoji_segment():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict):
+        await bot.send_to_c2c(
+            openid="USER",
+            message=MessageSegment.input_notify(InputNotify())
+            + MessageSegment.emoji("1"),
+        )
