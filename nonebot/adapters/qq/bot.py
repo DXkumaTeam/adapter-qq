@@ -1074,7 +1074,7 @@ class Bot(BaseBot):
         if 200 <= response.status_code < 300:
             data = response.content and json.loads(response.content)
             # 平台可能以 2xx + 非零 err_code 表示业务失败
-            if isinstance(data, dict) and (err_code := data.get("err_code", 0)) not in (
+            if isinstance(data, dict) and data.get("err_code", 0) not in (
                 None,
                 0,
                 "0",
