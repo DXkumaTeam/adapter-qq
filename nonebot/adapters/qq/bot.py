@@ -4,6 +4,7 @@ from contextlib import nullcontext, suppress
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+from pathlib import Path
 from typing import (
     IO,
     TYPE_CHECKING,
@@ -119,6 +120,15 @@ if TYPE_CHECKING:
 
 # 分片转存 BDH 通道异常，请重试
 FILE_BDH_ERROR_CODE = 40093001
+
+MEDIA_IMAGE_MAX_SIZE = 10 * 1000 * 1000
+MEDIA_IMAGE_CONTENT_TYPE_BY_SUFFIX = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
 
 DEFAULT_FILENAME = "default"
 
@@ -2246,7 +2256,7 @@ class Bot(BaseBot):
             json={
                 "file_type": file_type,
                 "file_name": file_name,
-                "file_size": file_size,
+                "file_size": str(file_size),
                 "md5": md5,
                 "sha1": sha1,
                 "md5_10m": md5_10m,
@@ -2290,12 +2300,16 @@ class Bot(BaseBot):
         md5: str,
         sha1: str,
     ) -> MediaImagePrepareReturn:
+        if file_size > MEDIA_IMAGE_MAX_SIZE:
+            raise ValueError(
+                f"素材图片不能超过 {MEDIA_IMAGE_MAX_SIZE} 字节，当前为 {file_size} 字节"
+            )
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("v2", "media-images", "prepare"),
             json={
                 "file_name": file_name,
-                "file_size": file_size,
+                "file_size": str(file_size),
                 "content_type": content_type,
                 "md5": md5,
                 "sha1": sha1,
@@ -2363,6 +2377,23 @@ class Bot(BaseBot):
         data: bytes,
     ) -> MediaImageCompleteReturn:
         """完整上传一张素材图片，返回可写入 Markdown 的 qqbot-media URL。"""
+        if len(data) > MEDIA_IMAGE_MAX_SIZE:
+            raise ValueError(
+                f"素材图片不能超过 {MEDIA_IMAGE_MAX_SIZE} 字节，当前为 {len(data)} 字节"
+            )
+        expected_content_type = MEDIA_IMAGE_CONTENT_TYPE_BY_SUFFIX.get(
+            Path(file_name).suffix.lower()
+        )
+        if expected_content_type is None:
+            raise ValueError(
+                "素材图片扩展名必须为 .png/.jpg/.jpeg/.gif/.webp，"
+                f"当前为 {Path(file_name).suffix or '(无扩展名)'}"
+            )
+        if expected_content_type != content_type:
+            raise ValueError(
+                f"扩展名 {Path(file_name).suffix} 与 content_type "
+                f"{content_type} 不一致，应为 {expected_content_type}"
+            )
         prepare = await self.post_media_image_prepare(
             file_name=file_name,
             file_size=len(data),
@@ -2590,7 +2621,7 @@ class Bot(BaseBot):
             json={
                 "file_type": file_type,
                 "file_name": file_name,
-                "file_size": file_size,
+                "file_size": str(file_size),
                 "md5": md5,
                 "sha1": sha1,
                 "md5_10m": md5_10m,

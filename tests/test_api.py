@@ -120,6 +120,7 @@ async def test_media_image_prepare_complete_and_list():
     )
     assert adapter.requests[-1].url.path == "/v2/media-images/prepare"
     assert adapter.requests[-1].json["content_type"] == "image/png"
+    assert adapter.requests[-1].json["file_size"] == "4"
     assert prepare.upload_id == "UPLOAD"
 
     adapter.response_content = {
@@ -181,3 +182,34 @@ async def test_upload_media_image_forwards_content_type_to_put():
         request for request in adapter.requests if request.method == "PUT"
     )
     assert put_request.headers["Content-Type"] == "image/png"
+
+
+@pytest.mark.asyncio
+async def test_upload_media_image_rejects_oversized_data():
+    bot, _ = create_bot()
+    data = b"x" * (10 * 1000 * 1000 + 1)
+
+    with pytest.raises(ValueError, match="10000000"):
+        await bot.upload_media_image(
+            file_name="a.png", content_type="image/png", data=data
+        )
+
+
+@pytest.mark.asyncio
+async def test_upload_media_image_rejects_unknown_extension():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="扩展名"):
+        await bot.upload_media_image(
+            file_name="a.bmp", content_type="image/png", data=b"data"
+        )
+
+
+@pytest.mark.asyncio
+async def test_upload_media_image_rejects_content_type_mismatch():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="不一致"):
+        await bot.upload_media_image(
+            file_name="a.png", content_type="image/jpeg", data=b"data"
+        )
