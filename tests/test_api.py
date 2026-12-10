@@ -613,3 +613,18 @@ async def test_upload_media_image_forwards_content_type_to_put():
         request for request in adapter.requests if request.method == "PUT"
     )
     assert put_request.headers["Content-Type"] == "image/png"
+
+
+@pytest.mark.asyncio
+async def test_patch_guild_mute_multi_member_parses_user_ids():
+    bot, adapter = create_bot({"user_ids": ["1", "2"]})
+
+    result = await bot.patch_guild_mute_multi_member(
+        guild_id="GUILD", user_ids=["1", "2"], mute_seconds=60
+    )
+
+    request = adapter.requests[-1]
+    assert request.method == "PATCH"
+    assert request.url.path == "/guilds/GUILD/mute"
+    assert request.json["mute_seconds"] == "60"
+    assert result.user_ids == ["1", "2"]
