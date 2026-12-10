@@ -55,6 +55,7 @@ from .exception import (
 from .message import Message, MessageSegment
 from .models import (
     DMS,
+    Announces,
     APIPermissionDemand,
     APIPermissionDemandIdentify,
     AudioControl,
@@ -1925,7 +1926,7 @@ class Bot(BaseBot):
         channel_id: str | None = None,
         announces_type: int | None = None,
         recommend_channels: list[RecommendChannel] | None = None,
-    ) -> None:
+    ) -> Announces:
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("guilds", guild_id, "announces"),
@@ -1942,7 +1943,7 @@ class Bot(BaseBot):
                 }
             ),
         )
-        return await self._request(request)
+        return type_validate_python(Announces, await self._request(request))
 
     @API
     async def delete_guild_announces(self, *, guild_id: str, message_id: str) -> None:
@@ -2169,7 +2170,9 @@ class Bot(BaseBot):
             ),
             params=exclude_none({"cookie": cookie, "limit": limit}),
         )
-        return await self._request(request)
+        return type_validate_python(
+            GetReactionUsersReturn, await self._request(request)
+        )
 
     # Audio API
     @API
