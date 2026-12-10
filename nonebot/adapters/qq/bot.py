@@ -2145,6 +2145,7 @@ class Bot(BaseBot):
     async def get_schedules(
         self, *, channel_id: str, since: int | datetime | None = None
     ) -> list[Schedule]:
+        # 文档示例与 Tencent botpy 都用 GET + JSON body 传 since，非 query。
         if isinstance(since, datetime):
             since = int(since.timestamp() * 1000)
 
