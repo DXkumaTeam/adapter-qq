@@ -757,8 +757,8 @@ class Bot(BaseBot):
 
     @staticmethod
     def _check_media_conflicts(message: Message) -> None:
-        """媒体段跟 embed/ark/markdown/keyboard 混排、或多个媒体段共存时，
-        _extract_qq_media 只会处理其中一个，其余会被静默丢弃。
+        """媒体段跟文本/embed/ark/markdown/keyboard 或同类媒体混排时，
+        msg_type=7 只让 media 字段生效，其余内容会被静默丢弃。
         """
         media_segs = (
             message["image"]
@@ -770,15 +770,22 @@ class Bot(BaseBot):
             + message["file_audio"]
             + message["file_file"]
         )
+        text_like = (
+            any(seg.data.get("text", "").strip() for seg in message["text"])
+            or Bot._mergeable_tag_segments(message)
+            or message["ark_data"]
+        )
         if media_segs and (
-            message["markdown"]
+            text_like
+            or message["markdown"]
             or message["ark"]
             or message["embed"]
             or message["keyboard"]
         ):
             raise MessageSegmentConflict(
                 "image/video/audio/file 等媒体段不能与 embed/ark/markdown/keyboard"
-                " 段混排：混排时媒体内容不会被实际发送"
+                " 或文本/@/表情/卡片数据混排：msg_type=7 时只有 media 字段生效，"
+                "混排内容不会被发送"
             )
         if len(media_segs) > 1:
             raise MessageSegmentConflict(
