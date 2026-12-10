@@ -119,6 +119,9 @@ FILE_BDH_ERROR_CODE = 40093001
 
 DEFAULT_FILENAME = "default"
 
+# 文档规定 file_data 二进制直传上限为 5 MB，超过后走分片上传
+FILE_UPLOAD_DIRECT_LIMIT = 5 * 1024 * 1024
+
 # markdown 段可以直接合并这些结构化标签段的字符串表示：它们不需要转义，且
 # 消息本身已经显式带了 markdown 段，不存在"隐式转 markdown"的问题。
 _MARKDOWN_MERGEABLE_TAG_TYPES = (
@@ -404,6 +407,14 @@ class Bot(BaseBot):
                 or "access_token" not in data
                 or "expires_in" not in data
             ):
+                # 文档规定鉴权失败仍返回 HTTP 200，错误信息在 code/message 中
+                code = data.get("code") if isinstance(data, dict) else None
+                message = data.get("message") if isinstance(data, dict) else None
+                if code is not None:
+                    raise NetworkError(
+                        f"Get authorization failed with code {code}: {message}."
+                        " Please check your config."
+                    )
                 raise NetworkError(
                     f"Get authorization failed with invalid response {data!r}."
                     " Please check your config."
@@ -507,13 +518,10 @@ class Bot(BaseBot):
             file_segment = file_file[-1]
 
         if file_segment is not None:
-            kwargs["file_data"] = data = file_segment.data["content"]
-            if isinstance(data, bytes) and len(data) > 10 * 1024 * 1024:
-                kwargs["file_name"] = (
-                    DEFAULT_FILENAME
-                    if (file_name := file_segment.data["file_name"]) is None
-                    else file_name
-                )
+            kwargs["file_data"] = file_segment.data["content"]
+            kwargs["file_name"] = (
+                file_segment.data["file_name"] or DEFAULT_FILENAME
+            )
         return kwargs
 
     @staticmethod
@@ -751,7 +759,10 @@ class Bot(BaseBot):
         media: Media | None = None
         if msg_type == 7:
             media_kwargs = self._extract_qq_media(message)
-            if "file_name" in media_kwargs:
+            if (
+                isinstance(media_kwargs.get("file_data"), bytes)
+                and len(media_kwargs["file_data"]) > FILE_UPLOAD_DIRECT_LIMIT
+            ):
                 media_info = await self.post_c2c_upload(
                     openid=openid, srv_send_msg=False, **media_kwargs
                 )
@@ -810,7 +821,10 @@ class Bot(BaseBot):
         media: Media | None = None
         if msg_type == 7:
             media_kwargs = self._extract_qq_media(message)
-            if "file_name" in media_kwargs:
+            if (
+                isinstance(media_kwargs.get("file_data"), bytes)
+                and len(media_kwargs["file_data"]) > FILE_UPLOAD_DIRECT_LIMIT
+            ):
                 media_info = await self.post_group_upload(
                     group_openid=group_openid, srv_send_msg=False, **media_kwargs
                 )
@@ -955,9 +969,8 @@ class Bot(BaseBot):
 
         self._handle_audit(response)
 
-        if response.status_code == 201 or response.status_code == 202:
-            raise ActionFailed(response)
-        elif 200 <= response.status_code < 300:
+        # 文档规定 201/202 为异步成功（如进入审核），仍可能带返回体
+        if 200 <= response.status_code < 300:
             return response.content and json.loads(response.content)
         elif response.status_code == 401:
             raise UnauthorizedException(response)
@@ -2123,13 +2136,16 @@ class Bot(BaseBot):
         url: str | None = None,
         srv_send_msg: bool = True,
         file_data: str | bytes | None = None,
+        file_name: str | None = None,
         upload_id: str | None = None,
     ) -> PostC2CFilesReturn:
         if isinstance(file_data, bytes):
             file_data = b64encode(file_data).decode()
 
         if upload_id is not None:
-            data = {"upload_id": upload_id}
+            data = exclude_none(
+                {"upload_id": upload_id, "file_name": file_name}
+            )
         elif file_type is None:
             raise ValueError("file_type must be provided if upload_id is not provided")
         else:
@@ -2139,6 +2155,7 @@ class Bot(BaseBot):
                     "url": url,
                     "srv_send_msg": srv_send_msg,
                     "file_data": file_data,
+                    "file_name": file_name,
                 }
             )
 
@@ -2188,7 +2205,10 @@ class Bot(BaseBot):
                     task.cancel()
 
         return await self.post_c2c_files(
-            openid=openid, srv_send_msg=srv_send_msg, upload_id=prepare.upload_id
+            openid=openid,
+            srv_send_msg=srv_send_msg,
+            upload_id=prepare.upload_id,
+            file_name=file_name,
         )
 
     async def _c2c_upload_part(
@@ -2367,13 +2387,16 @@ class Bot(BaseBot):
         url: str | None = None,
         srv_send_msg: bool = True,
         file_data: str | bytes | None = None,
+        file_name: str | None = None,
         upload_id: str | None = None,
     ) -> PostGroupFilesReturn:
         if isinstance(file_data, bytes):
             file_data = b64encode(file_data).decode()
 
         if upload_id is not None:
-            data = {"upload_id": upload_id}
+            data = exclude_none(
+                {"upload_id": upload_id, "file_name": file_name}
+            )
         elif file_type is None:
             raise ValueError("file_type must be provided if upload_id is not provided")
         else:
@@ -2383,6 +2406,7 @@ class Bot(BaseBot):
                     "url": url,
                     "srv_send_msg": srv_send_msg,
                     "file_data": file_data,
+                    "file_name": file_name,
                 }
             )
 
@@ -2432,7 +2456,10 @@ class Bot(BaseBot):
                     task.cancel()
 
         return await self.post_group_files(
-            group_openid=group_openid, upload_id=prepare.upload_id
+            group_openid=group_openid,
+            srv_send_msg=srv_send_msg,
+            upload_id=prepare.upload_id,
+            file_name=file_name,
         )
 
     async def _group_upload_part(

@@ -123,6 +123,8 @@ class PostC2CFilesReturn(BaseModel):
     file_uuid: str | None = None
     file_info: str | None = None
     ttl: int | None = None
+    id: str | None = None
+    raw_url: str | None = None
 
 
 class UploadPartItem(BaseModel):
@@ -147,6 +149,8 @@ class PostGroupFilesReturn(BaseModel):
     file_uuid: str | None = None
     file_info: str | None = None
     ttl: int | None = None
+    id: str | None = None
+    raw_url: str | None = None
 
 
 class PostGroupFilesPrepareReturn(BaseModel):
