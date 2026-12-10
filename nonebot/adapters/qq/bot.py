@@ -170,6 +170,12 @@ _MARKDOWN_MERGEABLE_TAG_TYPES = (
     "emoji",
 )
 
+# 各发送目标接口没有的消息段字段：群聊直接拒绝，子频道/DMS 静默剔除
+_UNSUPPORTED_SEGMENTS_BY_TARGET: dict[str, tuple[str, ...]] = {
+    "group": ("input_notify", "stream", "prompt_keyboard", "action_button"),
+    "guild": ("input_notify", "card", "stream", "prompt_keyboard", "action_button"),
+}
+
 
 async def _check_reply(
     bot: "Bot",
@@ -600,13 +606,8 @@ class Bot(BaseBot):
 
     @staticmethod
     def _check_group_unsupported_segments(message: Message) -> None:
-        """群聊消息接口没有 stream/prompt_keyboard/action_button/input_notify 字段。"""
-        for seg_type in (
-            "stream",
-            "prompt_keyboard",
-            "action_button",
-            "input_notify",
-        ):
+        """群聊消息接口缺少的字段在发送前统一拒绝。"""
+        for seg_type in _UNSUPPORTED_SEGMENTS_BY_TARGET["group"]:
             if message[seg_type]:
                 raise MessageSegmentConflict(
                     f"群聊消息不支持 {seg_type} 段：QQ 官方群聊消息接口没有"
@@ -897,13 +898,7 @@ class Bot(BaseBot):
         message = self._prepare_message(message)
         self._check_guild_media(message)
         kwargs = self._extract_send_message(message=message, escape_text=True)
-        for key in (
-            "stream",
-            "prompt_keyboard",
-            "action_button",
-            "card",
-            "input_notify",
-        ):
+        for key in _UNSUPPORTED_SEGMENTS_BY_TARGET["guild"]:
             kwargs.pop(key, None)
         if not (
             kwargs.get("content")
