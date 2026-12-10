@@ -3377,7 +3377,8 @@ class Bot(BaseBot):
                 expire_at = datetime.fromisoformat(member.mute_expire_at)
             except ValueError:
                 continue
-            if expire_at - now > timedelta(days=30):
+            # 允许 1 分钟误差：timedelta 在模型校验时换算，到这里复核时已过了一小段时间
+            if expire_at - now > timedelta(days=30, minutes=1):
                 raise ValueError("禁言时长最多 30 天")
         request = Request(
             "POST",

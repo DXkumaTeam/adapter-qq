@@ -1601,6 +1601,16 @@ async def test_more_group_and_guild_limits():
             ],
         )
 
+    # 恰好 30 天不应因时间流逝被误判
+    await bot.set_group_members_mute(
+        group_id="GROUP",
+        members=[
+            SetMemberMuteState(
+                op="add", member_openid="U", mute_expire_at=timedelta(days=30)
+            )
+        ],
+    )
+
     with pytest.raises(ValueError, match="1-20"):
         await bot.post_group_member_blacklist(
             group_openid="GROUP", op="add", member_openids=["U"] * 21
