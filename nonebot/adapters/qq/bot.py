@@ -218,13 +218,15 @@ async def _check_reply(
         )
         if not ref_msg_idx:
             return
+        # 文档示例的 ref_msg_idx 可能是 TMP_ 前缀，且 msg_elements 元素不带
+        # msg_idx；此时退回到首个元素，避免引用内容整体丢失。
         event.reply = next(
             (
                 element
                 for element in event.msg_elements
                 if element.msg_idx == ref_msg_idx
             ),
-            None,
+            event.msg_elements[0],
         )
         if not event.reply:
             return

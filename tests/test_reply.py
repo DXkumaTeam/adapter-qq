@@ -62,15 +62,17 @@ async def test_group_reply_removes_automatic_mention():
 
 
 @pytest.mark.asyncio
-async def test_group_reply_requires_matching_reference_index():
-    event = create_event(ref_msg_idx="REFIDX_OTHER=")
-    original_message = event.get_message().copy()
+async def test_group_reply_falls_back_to_first_element_for_tmp_reference():
+    # 文档示例 3：ref_msg_idx 为 TMP_，msg_elements 元素不带 msg_idx
+    event = create_event(ref_msg_idx="TMP_xxxxxxxx")
+    assert event.msg_elements is not None
+    event.msg_elements[0].msg_idx = None
     bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
 
     await _check_reply(bot, event)
 
-    assert event.reply is None
-    assert event.get_message() == original_message
+    assert event.reply is not None
+    assert event.reply.content == "都登不上"
 
 
 @pytest.mark.asyncio
