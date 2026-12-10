@@ -5,21 +5,15 @@ from nonebot.compat import field_validator, model_validator
 from pydantic import BaseModel
 
 
+def _display_len(text: str) -> int:
+    """按微信/QQ 文档口径计长：中文等非 ASCII 字符算 2。"""
+    return sum(2 if ord(char) > 127 else 1 for char in text)
+
+
 # Custom menu
 class MenuSwitch(BaseModel):
     switch_id: str | None = None
     default: bool | None = None
-
-
-class _MenuNameMixin(BaseModel):
-    name: str | None = None
-
-    @field_validator("name")
-    @classmethod
-    def check_name(cls, v: str | None):
-        if v is not None and not 1 <= len(v) <= 10:
-            raise ValueError("name 长度必须为 1-10")
-        return v
 
 
 class _MenuLinkMixin(BaseModel):
@@ -28,14 +22,22 @@ class _MenuLinkMixin(BaseModel):
     @field_validator("link")
     @classmethod
     def check_link(cls, v: str | None):
-        if v is not None and (len(v) > 1024 or urlparse(v).scheme != "https"):
-            raise ValueError("link 必须是长度不超过 1024 的 https 地址")
+        if v is not None and urlparse(v).scheme != "https":
+            raise ValueError("link 必须是 https 地址")
         return v
 
 
-class SubMenuItem(_MenuNameMixin, _MenuLinkMixin):
+class SubMenuItem(_MenuLinkMixin):
+    name: str | None = None
     type: Literal["send_message", "link"] | None = None
     send_message: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def check_name(cls, v: str | None):
+        if v is not None and not 1 <= _display_len(v) <= 14:
+            raise ValueError("子菜单 name 长度必须为 1-14")
+        return v
 
     @model_validator(mode="after")
     def check_type_field(self):
@@ -46,11 +48,19 @@ class SubMenuItem(_MenuNameMixin, _MenuLinkMixin):
         return self
 
 
-class MenuItem(_MenuNameMixin, _MenuLinkMixin):
+class MenuItem(_MenuLinkMixin):
+    name: str | None = None
     type: Literal["switch", "send_message", "link", "menu"] | None = None
     sub_menu_items: list[SubMenuItem] | None = None
     send_message: str | None = None
     switch: MenuSwitch | None = None
+
+    @field_validator("name")
+    @classmethod
+    def check_name(cls, v: str | None):
+        if v is not None and not 1 <= _display_len(v) <= 10:
+            raise ValueError("name 长度必须为 1-10")
+        return v
 
     @field_validator("sub_menu_items")
     @classmethod
@@ -93,12 +103,25 @@ class MenuVersionReturn(BaseModel):
 
 
 # Command panel
-class PanelItem(BaseModel):
+class PanelItem(_MenuLinkMixin):
     name: str | None = None
     desc: str | None = None
     type: Literal["command", "link"] | None = None
     only_admin: bool | None = None
-    link: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def check_name(cls, v: str | None):
+        if v is not None and not 1 <= _display_len(v) <= 14:
+            raise ValueError("面板元素 name 最多 14 个字符")
+        return v
+
+    @field_validator("desc")
+    @classmethod
+    def check_desc(cls, v: str | None):
+        if v is not None and _display_len(v) > 30:
+            raise ValueError("面板元素 desc 最多 30 个字符")
+        return v
 
 
 class Panel(BaseModel):
@@ -111,6 +134,13 @@ class Panel(BaseModel):
     def check_items(cls, v: list[PanelItem] | None):
         if v is not None and len(v) > 20:
             raise ValueError("items 不能超过 20 项")
+        return v
+
+    @field_validator("remark")
+    @classmethod
+    def check_remark(cls, v: str | None):
+        if v is not None and _display_len(v) > 255:
+            raise ValueError("remark 最多 255 个字符")
         return v
 
 
