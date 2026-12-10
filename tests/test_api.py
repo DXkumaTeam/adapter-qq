@@ -15,7 +15,11 @@ from nonebot.adapters.qq.event import (
     GroupMsgReceiveEvent,
     MessageReactionAddEvent,
 )
-from nonebot.adapters.qq.exception import ActionFailed, NetworkError
+from nonebot.adapters.qq.exception import (
+    ActionFailed,
+    MessageSegmentConflict,
+    NetworkError,
+)
 from nonebot.adapters.qq.message import MessageSegment
 from nonebot.adapters.qq.models import (
     Channel,
@@ -23,8 +27,10 @@ from nonebot.adapters.qq.models import (
     InputNotify,
     Menu,
     MenuItem,
+    MessageArk,
     MessageCard,
     MessageCardContent,
+    MessageEmbed,
     MessageMarkdown,
     Panel,
     PanelItem,
@@ -750,3 +756,32 @@ async def test_get_channel_online_nums():
 
     assert adapter.requests[-1].url.path == "/channels/CHANNEL/online_nums"
     assert result.online_nums == 42
+
+
+@pytest.mark.asyncio
+async def test_embed_segment_is_rejected_in_c2c():
+    bot, _ = create_bot()
+    message = MessageSegment.embed(MessageEmbed(prompt="prompt"))
+
+    with pytest.raises(MessageSegmentConflict):
+        await bot.send_to_c2c(openid="USER", message=message)
+
+
+@pytest.mark.asyncio
+async def test_embed_segment_is_rejected_in_group():
+    bot, _ = create_bot()
+    message = MessageSegment.embed(MessageEmbed(prompt="prompt"))
+
+    with pytest.raises(MessageSegmentConflict):
+        await bot.send_to_group(group_openid="GROUP", message=message)
+
+
+@pytest.mark.asyncio
+async def test_ark_segment_still_sets_msg_type_3():
+    bot, adapter = create_bot()
+
+    await bot.send_to_c2c(
+        openid="USER", message=MessageSegment.ark(MessageArk(template_id=1))
+    )
+
+    assert adapter.requests[-1].json["msg_type"] == 3
