@@ -203,6 +203,9 @@ class UploadConfig(BaseModel):
     retry_delay: int
 
 
+MediaImageContentType = Literal["image/png", "image/jpeg", "image/gif", "image/webp"]
+
+
 class MediaImagePrepareReturn(BaseModel):
     upload_id: str
     presigned_url: str
@@ -543,6 +546,7 @@ __all__ = [
     "Media",
     "MediaImage",
     "MediaImageCompleteReturn",
+    "MediaImageContentType",
     "MediaImageListReturn",
     "MediaImagePrepareReturn",
     "MemberBlacklistOpReturn",
