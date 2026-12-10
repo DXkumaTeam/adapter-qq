@@ -703,6 +703,54 @@ SEGMENT_TYPE_MAP: dict[str, type[MessageSegment]] = {
 }
 
 
+class _ActionButtonData(TypedDict):
+    action_button: MessageActionButton
+
+
+@dataclass
+class ActionButton(MessageSegment):
+    """当前文档已不再列为发送字段，保留兼容。"""
+
+    if TYPE_CHECKING:
+        data: _ActionButtonData
+
+    @override
+    def __str__(self) -> str:
+        return f"<action_button:{self.data['action_button']!r}>"
+
+
+class _PromptKeyboardData(TypedDict):
+    prompt_keyboard: MessagePromptKeyboard
+
+
+@dataclass
+class PromptKeyboard(MessageSegment):
+    """当前文档已不再列为发送字段，保留兼容。"""
+
+    if TYPE_CHECKING:
+        data: _PromptKeyboardData
+
+    @override
+    def __str__(self) -> str:
+        return f"<prompt_keyboard:{self.data['prompt_keyboard']!r}>"
+
+
+class _StreamData(TypedDict):
+    stream: MessageStream
+
+
+@dataclass
+class Stream(MessageSegment):
+    """普通 messages 接口不再列出该字段；`send_to_c2c` 改走流式消息接口。"""
+
+    if TYPE_CHECKING:
+        data: _StreamData
+
+    @override
+    def __str__(self) -> str:
+        return f"<stream:{self.data['stream']!r}>"
+
+
 class Message(BaseMessage[MessageSegment]):
     @classmethod
     @override
