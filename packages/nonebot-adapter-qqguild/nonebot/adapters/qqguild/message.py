@@ -176,22 +176,14 @@ class Message(BaseMessage[MessageSegment]):
     def _construct(msg: str) -> Iterable[MessageSegment]:
         text_begin = 0
         for embed in re.finditer(
-            r"\<(?P<type>(?:@|#|emoji:))!?(?P<id>\w+?)\>"
-            r"|\<(?P<at_user>qqbot-at-user) id=\"(?P<at_user_id>\w+)\"\s/\>"
-            r"|\<(?P<everyone>qqbot-at-everyone)\s/\>",
+            r"\<(?P<type>(?:@|#|emoji:))!?(?P<id>\w+?)\>",
             msg,
         ):
             content = msg[text_begin : embed.pos + embed.start()]
             if content:
                 yield Text("text", {"text": unescape(content)})
             text_begin = embed.pos + embed.end()
-            if embed.group("at_user") == "qqbot-at-user":
-                yield MentionUser(
-                    "mention_user", {"user_id": embed.group("at_user_id")}
-                )
-            elif embed.group("everyone") == "qqbot-at-everyone":
-                yield MentionEveryone("mention_everyone", {})
-            elif embed.group("type") == "@":
+            if embed.group("type") == "@":
                 yield MentionUser("mention_user", {"user_id": embed.group("id")})
             elif embed.group("type") == "#":
                 yield MentionChannel(
