@@ -271,6 +271,7 @@ def _check_at_me(
     def _is_at_me_seg(segment: MessageSegment) -> bool:
         if segment.type == "mention_user":
             return segment.data.get("user_id") == bot.self_info.id
+        # group_mention_user 段目前没有生成方，保留兼容旧数据
         if segment.type == "group_mention_user":
             return segment.data.get("is_you", False)
         return False
@@ -469,6 +470,23 @@ class Bot(BaseBot):
         if action_button := (message["action_button"] or None):
             kwargs["action_button"] = action_button[-1].data["action_button"]
         return kwargs
+
+    @staticmethod
+    def _check_guild_media(message: Message) -> None:
+        """子频道/DMS 接口只能通过 image/file_image 发送图片。"""
+        unsupported = (
+            message["audio"]
+            + message["video"]
+            + message["file"]
+            + message["file_audio"]
+            + message["file_video"]
+            + message["file_file"]
+        )
+        if unsupported:
+            raise MessageSegmentConflict(
+                "子频道/DMS 消息暂不支持 audio/video/file 段，"
+                "请改用 image 或 file_image 段"
+            )
 
     @staticmethod
     def _extract_guild_image(message: Message) -> dict[str, Any]:
@@ -687,6 +705,7 @@ class Bot(BaseBot):
         event_id: str | None = None,
     ) -> GuildMessage:
         message = self._prepare_message(message)
+        self._check_guild_media(message)
         kwargs = self._extract_send_message(message=message, escape_text=True)
         # 频道私信接口没有 stream/prompt_keyboard/action_button 字段
         for key in ("stream", "prompt_keyboard", "action_button"):
@@ -707,6 +726,7 @@ class Bot(BaseBot):
         event_id: str | None = None,
     ) -> GuildMessage:
         message = self._prepare_message(message)
+        self._check_guild_media(message)
         kwargs = self._extract_send_message(message=message, escape_text=True)
         # 子频道消息接口没有 stream/prompt_keyboard/action_button 字段
         for key in ("stream", "prompt_keyboard", "action_button"):
@@ -943,6 +963,7 @@ class Bot(BaseBot):
                 openid=event.get_user_id(), message=message, event_id=event.event_id
             )
         elif isinstance(event, GroupMemberAddEvent):
+            # 文档的 event_id 支持列表未列 GROUP_MEMBER_ADD，保留现有行为待实机确认
             return await self.send_to_group(
                 group_openid=event.group_openid,
                 message=message,

@@ -9,6 +9,7 @@ import pytest
 from nonebot.adapters.qq.bot import Bot
 from nonebot.adapters.qq.config import BotInfo
 from nonebot.adapters.qq.event import C2CMsgReceiveEvent, GroupMsgReceiveEvent
+from nonebot.adapters.qq.exception import MessageSegmentConflict
 from nonebot.adapters.qq.message import MessageSegment
 from nonebot.adapters.qq.models import Channel
 
@@ -166,3 +167,23 @@ async def test_send_to_dms_drops_unsupported_stream_field():
 
     assert adapter.requests[-1].url.path == "/dms/GUILD/messages"
     assert "stream" not in adapter.requests[-1].json
+
+
+@pytest.mark.asyncio
+async def test_channel_send_rejects_audio_segment():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="audio/video/file"):
+        await bot.send_to_channel(
+            channel_id="CHANNEL", message=MessageSegment.audio("https://e/a.silk")
+        )
+
+
+@pytest.mark.asyncio
+async def test_dms_send_rejects_file_segment():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="audio/video/file"):
+        await bot.send_to_dms(
+            guild_id="GUILD", message=MessageSegment.file("https://e/a.bin")
+        )
