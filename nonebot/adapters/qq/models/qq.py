@@ -38,6 +38,7 @@ class GroupMentionUser(BaseModel):
     member_openid: str
     username: str
     member_nickname: str | None = None
+    member_role: Literal["member", "admin", "owner"] | None = None
 
 
 class GroupMentionEveryone(BaseModel):
@@ -45,6 +46,10 @@ class GroupMentionEveryone(BaseModel):
     is_you: Literal[True]
     username: str
     member_nickname: str | None = None
+    id: str | None = None
+    bot: bool | None = None
+    member_openid: str | None = None
+    member_role: Literal["member", "admin", "owner"] | None = None
 
 
 GroupMention: TypeAlias = GroupMentionUser | GroupMentionEveryone

@@ -771,18 +771,16 @@ class Message(BaseMessage[MessageSegment]):
         return msg
 
     @classmethod
-    def from_qq_message(cls, message: QQMessage | QQReplyMessage) -> Self:
-        msg = cls()
-        # if isinstance(message, QQMessage) and message.msg_elements:
-        #     msg.append(Reference("reference", {
-        #         "reference": MessageReference(
-        #             message_id=message.msg_elements[0].msg_idx
-        #         ),
-        #         "message": message.msg_elements[0]
-        #     }))
-        if message.content:
-            msg.extend(Message(message.content))
-        if message.attachments:
+    def _extend_qq_content(
+        cls,
+        msg: Self,
+        content: str | None,
+        attachments: list[QQAttachment] | None,
+        ark_data: QQArkData | None,
+    ) -> None:
+        if content:
+            msg.extend(Message(content))
+        if attachments:
 
             def content_type(seg: QQAttachment):
                 ct = seg.content_type.split("/", maxsplit=1)[0]
@@ -807,12 +805,46 @@ class Message(BaseMessage[MessageSegment]):
                         }
                     ),
                 )
-                for seg in message.attachments
+                for seg in attachments
                 if seg.url
             )
+        if ark_data:
+            msg.append(ArkDataSegment("ark_data", data={"ark_data": ark_data}))
 
-        if message.ark_data:
-            msg.append(ArkDataSegment("ark_data", data={"ark_data": message.ark_data}))
+    @classmethod
+    def from_qq_message(cls, message: QQMessage | QQReplyMessage) -> Self:
+        msg = cls()
+        # if isinstance(message, QQMessage) and message.msg_elements:
+        #     msg.append(Reference("reference", {
+        #         "reference": MessageReference(
+        #             message_id=message.msg_elements[0].msg_idx
+        #         ),
+        #         "message": message.msg_elements[0]
+        #     }))
+        if (
+            isinstance(message, QQMessage)
+            and message.parallel_message
+            and message.message_type == 101
+        ):
+            for index, node in enumerate(message.parallel_message.msg_nodes):
+                if index and node.content:
+                    msg.append(Text("text", {"text": "\n"}))
+                cls._extend_qq_content(
+                    msg, node.content, node.attachments, node.ark_data
+                )
+                for element in node.msg_elements or []:
+                    msg.extend(cls.from_qq_message(element))
+        cls._extend_qq_content(
+            msg, message.content, message.attachments, message.ark_data
+        )
+        if (
+            isinstance(message, QQMessage)
+            and message.msg_elements
+            and message.message_type == 102
+            and not message.parallel_message
+        ):
+            for element in message.msg_elements:
+                msg.extend(cls.from_qq_message(element))
 
         if isinstance(message, QQMessage) and message.mentions:
             mentions = {
