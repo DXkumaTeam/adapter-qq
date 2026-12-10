@@ -1063,3 +1063,9 @@ def test_api_permission_auth_status_is_int():
     )
 
     assert permission.auth_status == 0
+
+
+def test_handle_audit_accepts_null_data():
+    bot, _ = create_bot()
+
+    bot._handle_audit(Response(200, content='{"data": null}'))

@@ -140,7 +140,13 @@ class WebhookVerify(Payload):
 
 PayloadType = (
     Annotated[
-        Dispatch | Reconnect | InvalidSession | Hello | HeartbeatAck | WebhookVerify,
+        Dispatch
+        | Reconnect
+        | InvalidSession
+        | Hello
+        | HeartbeatAck
+        | HTTPCallbackAck
+        | WebhookVerify,
         Field(discriminator="opcode"),
     ]
     | Payload

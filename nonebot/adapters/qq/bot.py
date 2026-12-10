@@ -425,7 +425,7 @@ class Bot(BaseBot):
     async def get_access_token(self) -> str:
         if self._access_token is None or (
             self._expires_in
-            and datetime.now(timezone.utc) > self._expires_in - timedelta(seconds=30)
+            and datetime.now(timezone.utc) > self._expires_in - timedelta(seconds=60)
         ):
             request = Request(
                 "POST",
@@ -1117,7 +1117,7 @@ class Bot(BaseBot):
                     and isinstance(content, dict)
                     and (
                         audit_id := (
-                            content.get("data", {})
+                            (content.get("data") or {})
                             .get("message_audit", {})
                             .get("audit_id", None)
                         )
