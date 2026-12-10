@@ -1,4 +1,5 @@
 from datetime import datetime
+import re
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -30,7 +31,8 @@ class MessageEmbedField(BaseModel):
 class MessageEmbed(BaseModel):
     title: str | None = None
     description: str | None = None
-    prompt: str
+    # 文档字段表未标必填，但发送时 QQ 端以它作为弹窗内容，收/发两侧都按可选处理
+    prompt: str | None = None
     thumbnail: MessageEmbedThumbnail | None = None
     fields: list[MessageEmbedField] | None = None
 
@@ -143,9 +145,16 @@ class InputNotify(BaseModel):
 
 # Message Keyboard
 class Permission(BaseModel):
-    type: int | None = None
+    type: int
     specify_role_ids: list[str] | None = None
     specify_user_ids: list[str] | None = None
+
+    @field_validator("type")
+    @classmethod
+    def check_type(cls, v: int):
+        if v not in (0, 1, 2, 3):
+            raise ValueError("permission.type 必须为 0-3")
+        return v
 
 
 class Modal(BaseModel):
@@ -158,6 +167,8 @@ class Modal(BaseModel):
     def check_content(cls, v: str | None):
         if v is not None and len(v) > 40:
             raise ValueError("modal content 最多 40 个字符")
+        if v is not None and re.search(r"(?:https?://|www\.)\S+", v, re.IGNORECASE):
+            raise ValueError("modal content 不能包含 URL")
         return v
 
     @field_validator("confirm_text", "cancel_text")
@@ -169,16 +180,23 @@ class Modal(BaseModel):
 
 
 class Action(BaseModel):
-    type: int | None = None
-    permission: Permission | None = None
+    type: int
+    permission: Permission
     data: str | None = None
     reply: bool | None = None
     enter: bool | None = None
     anchor: int | None = None
     modal: Modal | None = None
-    unsupport_tips: str | None = None
+    unsupport_tips: str
     click_limit: int | None = None  # deprecated
     at_bot_show_channel_list: bool | None = None  # deprecated
+
+    @field_validator("type")
+    @classmethod
+    def check_type(cls, v: int):
+        if v not in (0, 1, 2):
+            raise ValueError("action.type 必须为 0/1/2")
+        return v
 
     @model_validator(mode="after")
     def check_data(self):
@@ -188,14 +206,14 @@ class Action(BaseModel):
 
 
 class RenderData(BaseModel):
-    label: str | None = None
-    visited_label: str | None = None
+    label: str
+    visited_label: str
     style: int | None = None
 
-    @field_validator("label")
+    @field_validator("label", "visited_label")
     @classmethod
-    def check_label(cls, v: str | None):
-        if v is not None and len(v) > 10:
+    def check_label(cls, v: str):
+        if len(v) > 10:
             raise ValueError("按钮 label 最多 10 个字符")
         return v
 

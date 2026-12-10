@@ -1183,7 +1183,7 @@ class Bot(BaseBot):
                     "",
                 )
             return await self.send_to_c2c(
-                openid=event.author.id,
+                openid=event.author.user_openid,
                 message=message,
                 msg_id=event.id,
                 msg_seq=event._reply_seq,
@@ -1562,8 +1562,8 @@ class Bot(BaseBot):
         name: str,
         type: ChannelType | int,
         sub_type: ChannelSubType | int,
-        position: int | None = None,
-        parent_id: int | None = None,
+        position: int,
+        parent_id: str | None = None,
         private_type: PrivateType | int | None = None,
         private_user_ids: list[str] | None = None,
         speak_permission: SpeakPermission | int | None = None,
@@ -1597,10 +1597,9 @@ class Bot(BaseBot):
         type: ChannelType | int | None = None,
         sub_type: ChannelSubType | int | None = None,
         position: int | None = None,
-        parent_id: int | None = None,
+        parent_id: str | None = None,
         private_type: int | None = None,
         speak_permission: SpeakPermission | int | None = None,
-        application_id: str | None = None,
     ) -> Channel:
         request = Request(
             "PATCH",
@@ -1614,7 +1613,6 @@ class Bot(BaseBot):
                     "parent_id": parent_id,
                     "private_type": private_type,
                     "speak_permission": speak_permission,
-                    "application_id": application_id,
                 }
             ),
         )
@@ -3462,6 +3460,8 @@ class Bot(BaseBot):
             raise ValueError("group_openids 与 group_ids 必须二选一")
         if len(group_openids or group_ids or []) > 100:
             raise ValueError("group_openids/group_ids 最多 100 个")
+        if remark is not None and len(remark) > 255:
+            raise ValueError("remark 不能超过 255 个字符")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath(
@@ -3491,6 +3491,8 @@ class Bot(BaseBot):
         group_action: GroupAction | None = None,
         remark: str | None = None,
     ) -> JoinApprovalStrategyUpdateReturn:
+        if remark is not None and len(remark) > 255:
+            raise ValueError("remark 不能超过 255 个字符")
         request = Request(
             "PATCH",
             self.adapter.get_api_base().joinpath(

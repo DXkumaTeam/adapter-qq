@@ -22,8 +22,9 @@ class _MenuLinkMixin(BaseModel):
     @field_validator("link")
     @classmethod
     def check_link(cls, v: str | None):
-        if v is not None and urlparse(v).scheme != "https":
-            raise ValueError("link 必须是 https 地址")
+        # 面板文档未要求 https，只要是可以打开的 http(s) 链接
+        if v is not None and urlparse(v).scheme not in ("http", "https"):
+            raise ValueError("link 必须是 http/https 地址")
         return v
 
 
