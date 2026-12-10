@@ -1020,3 +1020,11 @@ async def test_dms_send_rejects_file_segment():
         await bot.send_to_dms(
             guild_id="GUILD", message=MessageSegment.file("https://e/a.bin")
         )
+
+
+@pytest.mark.asyncio
+async def test_generate_url_link_rejects_long_callback_data():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="32"):
+        await bot.generate_url_link(callback_data="x" * 33)
