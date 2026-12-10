@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import hashlib
 import json
 from typing import Any
 
@@ -6,7 +7,7 @@ from nonebot.compat import type_validate_python
 from nonebot.drivers import URL, Request, Response
 import pytest
 
-from nonebot.adapters.qq.bot import Bot
+from nonebot.adapters.qq.bot import MD5_10M_BYTES, Bot
 from nonebot.adapters.qq.config import BotInfo
 from nonebot.adapters.qq.event import C2CMsgReceiveEvent, GroupMsgReceiveEvent
 from nonebot.adapters.qq.exception import NetworkError
@@ -544,3 +545,34 @@ def test_201_is_treated_as_success():
     bot, _ = create_bot()
 
     assert bot._handle_response(Response(201, content='{"id": "x"}')) == {"id": "x"}
+
+
+@pytest.mark.asyncio
+async def test_upload_prepare_md5_10m_uses_documented_window():
+    data = b"x" * (MD5_10M_BYTES + 1)
+    bot, adapter = create_bot(
+        {
+            "upload_id": "UPLOAD",
+            "block_size": len(data),
+            "parts": [{"index": 0, "presigned_url": "https://upload/part"}],
+            "upload_config": {
+                "concurrency": 1,
+                "retry_timeout": 5,
+                "retry_delay": 1,
+            },
+        }
+    )
+
+    await bot.send_to_c2c(openid="USER", message=MessageSegment.file_image(data))
+
+    prepare_request = next(
+        request
+        for request in adapter.requests
+        if request.url.path.endswith("/upload_prepare")
+    )
+    assert (
+        prepare_request.json["md5_10m"] == hashlib.md5(data[:MD5_10M_BYTES]).hexdigest()
+    )
+    assert (
+        hashlib.md5(data[:MD5_10M_BYTES]).hexdigest() != hashlib.md5(data).hexdigest()
+    )
