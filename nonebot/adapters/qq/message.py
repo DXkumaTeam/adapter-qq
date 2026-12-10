@@ -747,7 +747,7 @@ class Message(BaseMessage[MessageSegment]):
                 yield MentionChannel(
                     "mention_channel", {"channel_id": embed.group("id")}
                 )
-            elif embed.group("type") == "emoji":
+            elif embed.group("type") == "emoji:":
                 yield Emoji("emoji", {"id": embed.group("id")})
             elif embed.group("at_user") == "qqbot-at-user":
                 yield MentionUser(
