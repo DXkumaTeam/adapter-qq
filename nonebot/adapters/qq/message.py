@@ -11,6 +11,7 @@ from nonebot.compat import type_validate_python
 from nonebot.adapters import Message as BaseMessage
 from nonebot.adapters import MessageSegment as BaseMessageSegment
 
+from .models import ArkData as QQArkData
 from .models import Attachment as QQAttachment
 from .models import (
     GroupMentionEveryone,
@@ -346,6 +347,23 @@ class Attachment(MessageSegment):
         return f"<attachment[{self.type}]:{self.data['url']}>"
 
 
+class _ArkDataData(TypedDict):
+    ark_data: QQArkData
+
+
+@dataclass
+class ArkDataSegment(MessageSegment):
+    """接收侧结构化卡片数据段（message_type=3）"""
+
+    if TYPE_CHECKING:
+        data: _ArkDataData
+
+    @override
+    def __str__(self) -> str:
+        ark_name = self.data["ark_data"].ark_name or self.data["ark_data"].ark_type
+        return f"<ark_data:{ark_name}>"
+
+
 class _LocalAttachmentData(TypedDict):
     content: bytes
     file_name: str | None
@@ -498,6 +516,7 @@ SEGMENT_TYPE_MAP: dict[str, type[MessageSegment]] = {
     "mention_channel": MentionChannel,
     "mention_everyone": MentionEveryone,
     "image": Attachment,
+    "ark_data": ArkDataSegment,
     "file_image": LocalAttachment,
     "audio": Attachment,
     "file_audio": LocalAttachment,
@@ -659,6 +678,11 @@ class Message(BaseMessage[MessageSegment]):
                 )
                 for seg in message.attachments
                 if seg.url
+            )
+
+        if message.ark_data:
+            msg.append(
+                ArkDataSegment("ark_data", data={"ark_data": message.ark_data})
             )
 
         if isinstance(message, QQMessage) and message.mentions:
