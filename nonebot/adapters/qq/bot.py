@@ -90,6 +90,7 @@ from .models import (
     JoinRequestListReturn,
     Media,
     MediaImageCompleteReturn,
+    MediaImageContentType,
     MediaImageListReturn,
     MediaImagePrepareReturn,
     Member,
@@ -2669,7 +2670,7 @@ class Bot(BaseBot):
         *,
         file_name: str,
         file_size: int,
-        content_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"],
+        content_type: MediaImageContentType,
         md5: str,
         sha1: str,
     ) -> MediaImagePrepareReturn:
@@ -2698,7 +2699,7 @@ class Bot(BaseBot):
         *,
         presigned_url: str,
         data: bytes,
-        content_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"],
+        content_type: MediaImageContentType,
     ) -> str | None:
         request = Request(
             "PUT",
@@ -2748,7 +2749,7 @@ class Bot(BaseBot):
         self,
         *,
         file_name: str,
-        content_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"],
+        content_type: MediaImageContentType,
         data: bytes,
     ) -> MediaImageCompleteReturn:
         """完整上传一张素材图片，返回可写入 Markdown 的 qqbot-media URL。"""
