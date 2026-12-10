@@ -2,7 +2,7 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Literal, TypeAlias
 from urllib.parse import urlparse
 
-from nonebot.compat import field_validator
+from nonebot.compat import field_validator, model_validator
 from pydantic import BaseModel, Field
 
 
@@ -266,6 +266,15 @@ class GroupAction(BaseModel):
     op: Literal["add", "del"]
     group_openids: list[str] | None = None
     group_ids: list[int | str] | None = None
+
+    @model_validator(mode="after")
+    def check_groups(self):
+        if (self.group_openids is None) == (self.group_ids is None):
+            raise ValueError("group_openids 与 group_ids 必须二选一")
+        groups = self.group_openids or self.group_ids or []
+        if len(groups) > 100:
+            raise ValueError("group_openids/group_ids 最多 100 个")
+        return self
 
 
 class JoinApprovalStrategy(BaseModel):

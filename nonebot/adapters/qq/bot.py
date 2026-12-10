@@ -2678,6 +2678,10 @@ class Bot(BaseBot):
         expire_at: str | None = None,
         remark: str | None = None,
     ) -> JoinApprovalStrategyReturn:
+        if (group_openids is None) == (group_ids is None):
+            raise ValueError("group_openids 与 group_ids 必须二选一")
+        if len(group_openids or group_ids or []) > 100:
+            raise ValueError("group_openids/group_ids 最多 100 个")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath(
@@ -2758,6 +2762,8 @@ class Bot(BaseBot):
         op: Literal["add", "del"],
         whitelist_users: list[str],
     ) -> WhitelistUsersReturn:
+        if len(whitelist_users) > 10000:
+            raise ValueError("whitelist_users 单次最多 10000 个")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath(
@@ -2769,9 +2775,7 @@ class Bot(BaseBot):
             ),
             json={"op": op, "whitelist_users": whitelist_users},
         )
-        return type_validate_python(
-            WhitelistUsersReturn, await self._request(request)
-        )
+        return type_validate_python(WhitelistUsersReturn, await self._request(request))
 
     @API
     async def get_group_members(
