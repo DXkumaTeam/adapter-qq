@@ -15,6 +15,7 @@ from typing import (
     overload,
 )
 from typing_extensions import Never, override
+from urllib.parse import urlparse
 
 from nonebot.compat import type_validate_python
 from nonebot.drivers import Request, Response
@@ -629,6 +630,9 @@ class Bot(BaseBot):
         if file_segment is not None:
             kwargs["file_data"] = file_segment.data["content"]
             kwargs["file_name"] = file_segment.data["file_name"] or DEFAULT_FILENAME
+        elif url := kwargs.get("url"):
+            if urlparse(url).scheme not in ("http", "https"):
+                raise ValueError("媒体 url 必须为 http/https 地址")
         return kwargs
 
     @staticmethod

@@ -1435,3 +1435,13 @@ async def test_batch_remove_group_members_limit():
         await bot.batch_remove_group_members(
             group_openid="GROUP", member_openids=["U"] * 21
         )
+
+
+@pytest.mark.asyncio
+async def test_media_url_requires_http_scheme():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="http/https"):
+        await bot.send_to_c2c(
+            openid="USER", message=MessageSegment.image("ftp://example.com/a.png")
+        )
