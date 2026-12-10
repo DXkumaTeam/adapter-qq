@@ -2360,7 +2360,13 @@ class Bot(BaseBot):
             file_data = b64encode(file_data).decode()
 
         if upload_id is not None:
-            data = exclude_none({"upload_id": upload_id, "file_name": file_name})
+            data = exclude_none(
+                {
+                    "upload_id": upload_id,
+                    "file_name": file_name,
+                    "file_type": file_type,
+                }
+            )
         elif file_type is None:
             raise ValueError("file_type must be provided if upload_id is not provided")
         else:
@@ -2421,6 +2427,7 @@ class Bot(BaseBot):
 
         return await self.post_c2c_files(
             openid=openid,
+            file_type=file_type,
             srv_send_msg=srv_send_msg,
             upload_id=prepare.upload_id,
             file_name=file_name,
@@ -2773,7 +2780,13 @@ class Bot(BaseBot):
             file_data = b64encode(file_data).decode()
 
         if upload_id is not None:
-            data = exclude_none({"upload_id": upload_id, "file_name": file_name})
+            data = exclude_none(
+                {
+                    "upload_id": upload_id,
+                    "file_name": file_name,
+                    "file_type": file_type,
+                }
+            )
         elif file_type is None:
             raise ValueError("file_type must be provided if upload_id is not provided")
         else:
@@ -2834,6 +2847,7 @@ class Bot(BaseBot):
 
         return await self.post_group_files(
             group_openid=group_openid,
+            file_type=file_type,
             srv_send_msg=srv_send_msg,
             upload_id=prepare.upload_id,
             file_name=file_name,
