@@ -206,7 +206,11 @@ class NoticeEvent(Event):
 
 # Guild Event
 class GuildEvent(NoticeEvent, Guild):
-    op_user_id: str
+    # GUILD_CREATE/UPDATE/DELETE 事件体不带 owner；DELETE 示例还省略
+    # joined_at/op_user_id，均按可选处理，避免整个事件解析失败。
+    owner: bool | None = None
+    joined_at: datetime | None = None
+    op_user_id: str | None = None
 
 
 @register_event_class
