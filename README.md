@@ -12,7 +12,7 @@ _✨ QQ 协议适配 ✨_
 
 ## 与上游的差异
 
-本仓库 `main` 基于上游 `dxkuma`（`7173906`）继续开发，差异集中在 `7173906..a1ec39c`，按主题保留在独立分支中。相对上游的主要变化：
+本仓库 `main` 在上游 [nonebot/adapter-qq](https://github.com/nonebot/adapter-qq) 的基础上继续开发，改动按主题保留在独立分支中。相对上游的主要变化：
 
 - **新增接口**：单聊用户信息、流式消息、分享链接、全局菜单、指令面板、入群自动审批策略、素材图片管理（`qqbot-media`）、子频道在线人数。
 - **新增事件/消息能力**：入站结构化卡片、嵌套消息元素、并行消息与聊天记录；FRIEND_ADD 的 `scene`/`scene_param`/`author.union_openid`/`short_code`；群/频道事件的 `union_group_openid`；`SUBSCRIBE_MESSAGE_STATUS`；图文卡片（`msg_type=8`）、输入中状态（`msg_type=6`）、`is_wakeup`；@ 新语法 `<qqbot-at-user>`/`<qqbot-at-everyone>`，入站仍兼容旧式 `<@id>`/`<@all>`。
