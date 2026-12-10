@@ -55,6 +55,7 @@ from .models import (
     APIPermissionDemandIdentify,
     AudioControl,
     AudioStatus,
+    BatchMuteReturn,
     BatchRemoveMembersReturn,
     Channel,
     ChannelPermissions,
@@ -1803,7 +1804,7 @@ class Bot(BaseBot):
         user_ids: list[str],
         mute_end_timestamp: int | datetime | None = None,
         mute_seconds: int | timedelta | None = None,
-    ) -> list[int]:
+    ) -> BatchMuteReturn:
         if isinstance(mute_end_timestamp, datetime):
             mute_end_timestamp = int(mute_end_timestamp.timestamp())
 
@@ -1821,7 +1822,7 @@ class Bot(BaseBot):
                 }
             ),
         )
-        return type_validate_python(list[int], await self._request(request))
+        return type_validate_python(BatchMuteReturn, await self._request(request))
 
     # Announce API
     @API

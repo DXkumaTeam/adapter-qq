@@ -472,6 +472,10 @@ class BatchRemoveMembersReturn(BaseModel):
     add_to_member_blacklist_fail_openids: list[str] = Field(default_factory=list)
 
 
+class BatchMuteReturn(BaseModel):
+    user_ids: list[str] = Field(default_factory=list)
+
+
 class BlacklistUser(BaseModel):
     union_openid: str | None = None
     member_openid: str
@@ -499,6 +503,7 @@ __all__ = [
     "ArkData",
     "Attachment",
     "AutoApproved",
+    "BatchMuteReturn",
     "BatchRemoveMembersReturn",
     "BlacklistUser",
     "FriendAuthor",

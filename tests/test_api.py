@@ -544,3 +544,18 @@ def test_201_is_treated_as_success():
     bot, _ = create_bot()
 
     assert bot._handle_response(Response(201, content='{"id": "x"}')) == {"id": "x"}
+
+
+@pytest.mark.asyncio
+async def test_patch_guild_mute_multi_member_parses_user_ids():
+    bot, adapter = create_bot({"user_ids": ["1", "2"]})
+
+    result = await bot.patch_guild_mute_multi_member(
+        guild_id="GUILD", user_ids=["1", "2"], mute_seconds=60
+    )
+
+    request = adapter.requests[-1]
+    assert request.method == "PATCH"
+    assert request.url.path == "/guilds/GUILD/mute"
+    assert request.json["mute_seconds"] == "60"
+    assert result.user_ids == ["1", "2"]
