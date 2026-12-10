@@ -28,6 +28,7 @@ from .event import (
     C2CMsgReceiveEvent,
     DirectMessageCreateEvent,
     Event,
+    ForumEvent,
     FriendAddEvent,
     GroupAddRobotEvent,
     GroupAtMessageCreateEvent,
@@ -36,6 +37,8 @@ from .event import (
     GroupMsgReceiveEvent,
     GuildMessageEvent,
     InteractionCreateEvent,
+    MessageReactionEvent,
+    OpenForumEvent,
     QQMessageEvent,
     ReadyEvent,
 )
@@ -1005,6 +1008,13 @@ class Bot(BaseBot):
             # 文档允许 C2C_MSG_RECEIVE 事件通过 event_id 被动回复
             return await self.send_to_c2c(
                 openid=event.openid,
+                message=message,
+                event_id=event.event_id,
+            )
+        elif isinstance(event, (MessageReactionEvent, ForumEvent, OpenForumEvent)):
+            # 文档允许反应与论坛事件携带 event_id 在子频道被动回复
+            return await self.send_to_channel(
+                channel_id=event.channel_id,
                 message=message,
                 event_id=event.event_id,
             )

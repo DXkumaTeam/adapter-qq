@@ -9,7 +9,12 @@ import pytest
 
 from nonebot.adapters.qq.bot import MD5_10M_BYTES, Bot
 from nonebot.adapters.qq.config import BotInfo
-from nonebot.adapters.qq.event import C2CMsgReceiveEvent, GroupMsgReceiveEvent
+from nonebot.adapters.qq.event import (
+    C2CMsgReceiveEvent,
+    ForumThreadCreateEvent,
+    GroupMsgReceiveEvent,
+    MessageReactionAddEvent,
+)
 from nonebot.adapters.qq.exception import ActionFailed, NetworkError
 from nonebot.adapters.qq.message import MessageSegment
 from nonebot.adapters.qq.models import (
@@ -685,3 +690,53 @@ async def test_upload_prepare_md5_10m_uses_documented_window():
     assert (
         hashlib.md5(data[:MD5_10M_BYTES]).hexdigest() != hashlib.md5(data).hexdigest()
     )
+
+
+@pytest.mark.asyncio
+async def test_send_replies_to_message_reaction_event():
+    bot, adapter = create_bot(GUILD_MESSAGE_RESPONSE)
+    event = type_validate_python(
+        MessageReactionAddEvent,
+        {
+            "event_id": "EVENT",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "user_id": "USER",
+            "guild_id": "GUILD",
+            "channel_id": "CHANNEL",
+            "target": {"id": "MESSAGE", "type": 0},
+            "emoji": {"id": "1", "type": 1},
+        },
+    )
+
+    await bot.send(event=event, message="hi")
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/channels/CHANNEL/messages"
+    assert request.json["event_id"] == "EVENT"
+
+
+@pytest.mark.asyncio
+async def test_send_replies_to_forum_thread_event():
+    bot, adapter = create_bot(GUILD_MESSAGE_RESPONSE)
+    event = type_validate_python(
+        ForumThreadCreateEvent,
+        {
+            "event_id": "EVENT",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "guild_id": "GUILD",
+            "channel_id": "CHANNEL",
+            "author_id": "USER",
+            "thread_info": {
+                "thread_id": "THREAD",
+                "content": "{}",
+                "date_time": datetime.now(timezone.utc).isoformat(),
+                "title": "{}",
+            },
+        },
+    )
+
+    await bot.send(event=event, message="hi")
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/channels/CHANNEL/messages"
+    assert request.json["event_id"] == "EVENT"
