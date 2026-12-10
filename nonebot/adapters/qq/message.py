@@ -607,7 +607,7 @@ class _ActionButtonData(TypedDict):
 
 @dataclass
 class ActionButton(MessageSegment):
-    """当前文档已不再列为发送字段，改由流式消息接口使用，保留兼容。"""
+    """当前文档已不再列为发送字段，保留兼容。"""
 
     if TYPE_CHECKING:
         data: _ActionButtonData
@@ -623,7 +623,7 @@ class _PromptKeyboardData(TypedDict):
 
 @dataclass
 class PromptKeyboard(MessageSegment):
-    """当前文档已不再列为发送字段，改由流式消息接口使用，保留兼容。"""
+    """当前文档已不再列为发送字段，保留兼容。"""
 
     if TYPE_CHECKING:
         data: _PromptKeyboardData
@@ -639,7 +639,7 @@ class _StreamData(TypedDict):
 
 @dataclass
 class Stream(MessageSegment):
-    """当前文档已不再列为发送字段，改由流式消息接口使用，保留兼容。"""
+    """普通 messages 接口不再列出该字段；`send_to_c2c` 改走流式消息接口。"""
 
     if TYPE_CHECKING:
         data: _StreamData
