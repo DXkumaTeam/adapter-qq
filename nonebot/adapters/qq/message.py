@@ -848,10 +848,9 @@ class Message(BaseMessage[MessageSegment]):
             msg, message.content, message.attachments, message.ark_data
         )
         if (
-            isinstance(message, QQMessage)
-            and message.msg_elements
+            message.msg_elements
             and message.message_type == 102
-            and not message.parallel_message
+            and not getattr(message, "parallel_message", None)
         ):
             for element in message.msg_elements:
                 msg.extend(cls.from_qq_message(element))
