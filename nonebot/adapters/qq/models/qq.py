@@ -29,12 +29,17 @@ class GroupMentionUser(BaseModel):
     is_you: bool
     member_openid: str
     username: str
+    member_role: Literal["member", "admin", "owner"] | None = None
 
 
 class GroupMentionEveryone(BaseModel):
     scope: Literal["all"]
     is_you: Literal[True]
     username: str
+    id: str | None = None
+    bot: bool | None = None
+    member_openid: str | None = None
+    member_role: Literal["member", "admin", "owner"] | None = None
 
 
 GroupMention: TypeAlias = GroupMentionUser | GroupMentionEveryone

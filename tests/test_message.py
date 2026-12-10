@@ -155,11 +155,87 @@ def test_inbound_parallel_message_is_preserved():
             "content": "",
             "timestamp": "2026-08-05T12:51:27+08:00",
             "message_type": 101,
-            "parallel_message": {
-                "msg_nodes": [{"message_type": 0, "content": "node"}]
-            },
+            "parallel_message": {"msg_nodes": [{"message_type": 0, "content": "node"}]},
         },
     )
 
     assert message.parallel_message is not None
     assert message.parallel_message.msg_nodes[0].content == "node"
+
+
+def test_parallel_message_nodes_are_flattened():
+    message = QQMessage(
+        id="1",
+        content="",
+        timestamp="2024-01-01T00:00:00+00:00",
+        parallel_message={
+            "msg_nodes": [
+                {"message_type": 0, "content": "a"},
+                {
+                    "message_type": 3,
+                    "attachments": [
+                        {"content_type": "image/png", "url": "https://e/x.png"}
+                    ],
+                },
+                {"message_type": 0, "content": "b"},
+            ]
+        },
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert [seg.type for seg in result] == ["text", "image", "text", "text"]
+    assert "".join(seg.data["text"] for seg in result["text"]) == "a\nb"
+
+
+def test_chat_record_elements_are_flattened():
+    message = QQMessage(
+        id="1",
+        content="聊天记录",
+        timestamp="2024-01-01T00:00:00+00:00",
+        msg_elements=[
+            {"content": "first"},
+            {
+                "content": "",
+                "attachments": [
+                    {"content_type": "image/png", "url": "https://e/x.png"}
+                ],
+            },
+        ],
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert [seg.type for seg in result] == ["text", "text", "image"]
+    assert "".join(seg.data["text"] for seg in result["text"]) == "聊天记录first"
+
+
+def test_group_mentions_keep_documented_fields():
+    user, everyone = type_validate_python(
+        list[GroupMentionUser | GroupMentionEveryone],
+        [
+            {
+                "scope": "single",
+                "bot": False,
+                "id": "1",
+                "is_you": False,
+                "member_openid": "1",
+                "username": "alice",
+                "member_role": "admin",
+            },
+            {
+                "scope": "all",
+                "is_you": True,
+                "username": "bot",
+                "id": "2",
+                "bot": True,
+                "member_openid": "2",
+                "member_role": "owner",
+            },
+        ],
+    )
+
+    assert isinstance(user, GroupMentionUser)
+    assert user.member_role == "admin"
+    assert isinstance(everyone, GroupMentionEveryone)
+    assert everyone.member_openid == "2"
