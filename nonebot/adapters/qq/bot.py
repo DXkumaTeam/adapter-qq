@@ -1180,7 +1180,7 @@ class Bot(BaseBot):
         else:
             raise ActionFailed(response)
 
-    async def _request(self, request: Request) -> Any:
+    async def _request(self, request: Request, *, return_response: bool = False) -> Any:
         request.headers.update(await self.get_authorization_header())
 
         try:
@@ -1189,7 +1189,8 @@ class Bot(BaseBot):
             raise NetworkError("API request failed") from e
 
         try:
-            return self._handle_response(response)
+            result = self._handle_response(response)
+            return response if return_response else result
         except UnauthorizedException as e:
             log("DEBUG", "Access token expired, try to refresh it.")
 
@@ -1207,7 +1208,8 @@ class Bot(BaseBot):
                 raise NetworkError("API request failed") from ex
 
             try:
-                return self._handle_response(response)
+                result = self._handle_response(response)
+                return response if return_response else result
             except Exception as ex:
                 raise ex from None
 
@@ -2669,7 +2671,7 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath("v2", "media-images", "prepare"),
             json={
                 "file_name": file_name,
-                "file_size": str(file_size),
+                "file_size": file_size,
                 "content_type": content_type,
                 "md5": md5,
                 "sha1": sha1,
@@ -2686,14 +2688,16 @@ class Bot(BaseBot):
         presigned_url: str,
         data: bytes,
         content_type: Literal["image/png", "image/jpeg", "image/gif", "image/webp"],
-    ) -> None:
+    ) -> str | None:
         request = Request(
             "PUT",
             presigned_url,
             headers={"Content-Type": content_type},
             content=data,
         )
-        return await self._request(request)
+        response = await self._request(request, return_response=True)
+        etag = response.headers.get("ETag")
+        return etag.strip('"') if etag else None
 
     @API
     async def post_media_image_complete(
@@ -2761,13 +2765,14 @@ class Bot(BaseBot):
             md5=hashlib.md5(data).hexdigest(),
             sha1=hashlib.sha1(data).hexdigest(),
         )
-        await self.put_media_image(
+        etag = await self.put_media_image(
             presigned_url=prepare.presigned_url,
             data=data,
             content_type=content_type,
         )
         return await self.post_media_image_complete(
-            upload_id=prepare.upload_id, md5=hashlib.md5(data).hexdigest()
+            upload_id=prepare.upload_id,
+            md5=etag or hashlib.md5(data).hexdigest(),
         )
 
     @API
