@@ -470,6 +470,7 @@ class Adapter(BaseAdapter):
 
         return Response(
             200,
+            headers={"Content-Type": "application/json"},
             content=json.dumps({"op": Opcode.HTTP_CALLBACK_ACK, "d": 0}),
         )
 
