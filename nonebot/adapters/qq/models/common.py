@@ -176,9 +176,23 @@ class Button(BaseModel):
 class InlineKeyboardRow(BaseModel):
     buttons: list[Button] | None = None
 
+    @field_validator("buttons")
+    @classmethod
+    def check_buttons(cls, v: list[Button] | None):
+        if v is not None and len(v) > 5:
+            raise ValueError("每行按钮不能超过 5 个")
+        return v
+
 
 class InlineKeyboard(BaseModel):
     rows: list[InlineKeyboardRow] | None = None
+
+    @field_validator("rows")
+    @classmethod
+    def check_rows(cls, v: list[InlineKeyboardRow] | None):
+        if v is not None and len(v) > 5:
+            raise ValueError("键盘行数不能超过 5")
+        return v
 
 
 class MessageKeyboard(BaseModel):

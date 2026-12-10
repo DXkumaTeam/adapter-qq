@@ -10,7 +10,10 @@ from nonebot.adapters.qq.config import BotInfo
 from nonebot.adapters.qq.exception import MessageSegmentConflict
 from nonebot.adapters.qq.message import MessageSegment
 from nonebot.adapters.qq.models import (
+    Button,
     Channel,
+    InlineKeyboard,
+    InlineKeyboardRow,
     InputNotify,
     MessageCard,
     MessageCardContent,
@@ -243,3 +246,10 @@ async def test_is_wakeup_conflicts_with_msg_id():
 
     with pytest.raises(MessageSegmentConflict):
         await bot.send_to_c2c(openid="USER", message="hi", msg_id="M", is_wakeup=True)
+
+
+def test_keyboard_limits_rows_and_buttons():
+    with pytest.raises(ValueError, match="5"):
+        InlineKeyboard(rows=[InlineKeyboardRow() for _ in range(6)])
+    with pytest.raises(ValueError, match="5"):
+        InlineKeyboardRow(buttons=[Button() for _ in range(6)])
