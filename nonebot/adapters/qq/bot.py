@@ -678,6 +678,45 @@ class Bot(BaseBot):
             )
 
     @staticmethod
+    def _convert_group_mentions_to_markdown(message: Message) -> Message:
+        """群聊接口的文本消息不渲染 @/表情标签，带标签的纯文本消息转成 markdown。
+
+        文档 text-chain 规定群聊 @用户仅 markdown 消息支持；卡片/ark/embed 自带
+        内容、媒体消息有独立 msg_type，均保持原样。
+        """
+        if not (
+            message["mention_user"]
+            or message["mention_everyone"]
+            or message["mention_channel"]
+            or message["emoji"]
+        ):
+            return message
+        if (
+            message["markdown"]
+            or message["card"]
+            or message["ark"]
+            or message["embed"]
+            or message["image"]
+            or message["audio"]
+            or message["video"]
+            or message["file"]
+            or message["file_image"]
+            or message["file_audio"]
+            or message["file_video"]
+            or message["file_file"]
+        ):
+            return message
+        content = message.extract_content(escape_text=False)
+        if not content:
+            return message
+        remaining = Message(
+            seg for seg in message if seg.type in ("keyboard", "reference")
+        )
+        return Message(MessageSegment.markdown(MessageMarkdown(content=content))) + (
+            remaining
+        )
+
+    @staticmethod
     def _check_media_conflicts(message: Message) -> None:
         """媒体段跟 embed/ark/markdown/keyboard 混排、或多个媒体段共存时，
         _extract_qq_media 只会处理其中一个，其余会被静默丢弃。
@@ -806,6 +845,8 @@ class Bot(BaseBot):
         Bot._check_markdown_text_ark_conflicts(message)
         Bot._check_media_conflicts(message)
         Bot._check_card_and_input_notify_conflicts(message)
+        if is_group:
+            message = Bot._convert_group_mentions_to_markdown(message)
         Bot._check_keyboard_requires_markdown(message, is_group=is_group)
         return Bot._merge_markdown_with_tags(message)
 

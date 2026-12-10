@@ -260,6 +260,37 @@ async def test_send_to_group_card_sets_msg_type_8():
 
 
 @pytest.mark.asyncio
+async def test_group_text_mention_is_converted_to_markdown():
+    bot, adapter = create_bot()
+
+    await bot.send_to_group(
+        group_openid="GROUP",
+        message=MessageSegment.text("hi ")
+        + MessageSegment.mention_user("USER")
+        + MessageSegment.emoji("4"),
+    )
+
+    data = adapter.requests[-1].json
+    assert data["msg_type"] == 2
+    assert data["markdown"]["content"] == ('hi <qqbot-at-user id="USER" /><emoji:4>')
+    assert "content" not in data
+
+
+@pytest.mark.asyncio
+async def test_c2c_text_mention_is_not_converted_to_markdown():
+    bot, adapter = create_bot()
+
+    await bot.send_to_c2c(
+        openid="USER",
+        message=MessageSegment.text("hi ") + MessageSegment.mention_user("USER2"),
+    )
+
+    data = adapter.requests[-1].json
+    assert data["msg_type"] == 0
+    assert data["content"] == 'hi <qqbot-at-user id="USER2" />'
+
+
+@pytest.mark.asyncio
 async def test_input_notify_segment_is_rejected_in_group():
     bot, _ = create_bot()
     message = MessageSegment.input_notify(InputNotify())
