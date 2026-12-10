@@ -738,11 +738,20 @@ class Bot(BaseBot):
         event_id: str | None = None,
     ) -> GuildMessage:
         message = self._prepare_message(message)
+        kwargs = self._extract_send_message(message=message, escape_text=True)
+        for key in (
+            "stream",
+            "prompt_keyboard",
+            "action_button",
+            "card",
+            "input_notify",
+        ):
+            kwargs.pop(key, None)
         return await self.post_dms_messages(
             guild_id=guild_id,
             msg_id=msg_id,
             event_id=event_id,
-            **self._extract_send_message(message=message, escape_text=True),
+            **kwargs,
             **self._extract_guild_image(message=message),
         )
 
@@ -754,11 +763,20 @@ class Bot(BaseBot):
         event_id: str | None = None,
     ) -> GuildMessage:
         message = self._prepare_message(message)
+        kwargs = self._extract_send_message(message=message, escape_text=True)
+        for key in (
+            "stream",
+            "prompt_keyboard",
+            "action_button",
+            "card",
+            "input_notify",
+        ):
+            kwargs.pop(key, None)
         return await self.post_messages(
             channel_id=channel_id,
             msg_id=msg_id,
             event_id=event_id,
-            **self._extract_send_message(message=message, escape_text=True),
+            **kwargs,
             **self._extract_guild_image(message=message),
         )
 
@@ -772,10 +790,14 @@ class Bot(BaseBot):
         msg_ref_id: str | None = None,
         is_wakeup: bool | None = None,
     ) -> PostC2CMessagesReturn | PostC2CFilesReturn:
+        if is_wakeup and (msg_id or event_id):
+            raise MessageSegmentConflict(
+                "is_wakeup 不能与 msg_id/event_id 同时使用：主动唤醒与被动回复互斥"
+            )
         message = self._prepare_message(message)
         message = self._resolve_message_conflicts(message, is_group=False)
         kwargs = self._extract_send_message(
-            message=message, msg_ref_id=msg_ref_id, escape_text=False
+            message=message, msg_ref_id=msg_ref_id, escape_text=True
         )
         if kwargs.get("card"):
             msg_type = 8
@@ -844,7 +866,7 @@ class Bot(BaseBot):
         message = self._prepare_message(message)
         message = self._resolve_message_conflicts(message, is_group=True)
         kwargs = self._extract_send_message(
-            message=message, msg_ref_id=msg_ref_id, escape_text=False
+            message=message, msg_ref_id=msg_ref_id, escape_text=True
         )
         if kwargs.get("card"):
             msg_type = 8

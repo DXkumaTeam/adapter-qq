@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from urllib.parse import urlparse
 
-from nonebot.compat import field_validator
+from nonebot.compat import field_validator, model_validator
 from pydantic import BaseModel
 
 
@@ -75,6 +75,17 @@ class MessageMarkdown(BaseModel):
     content: str | None = None
     force_verify_image_resource: bool | None = None
 
+    @model_validator(mode="after")
+    def check_template_or_content(self):
+        has_template = (
+            self.template_id is not None or self.custom_template_id is not None
+        )
+        if has_template and self.content is not None:
+            raise ValueError("template_id/custom_template_id 与 content 互斥")
+        if not has_template and self.content is None:
+            raise ValueError("template_id/custom_template_id 与 content 必须提供一个")
+        return self
+
 
 # Message Card (image-text card)
 class MessageCardContent(BaseModel):
@@ -82,6 +93,27 @@ class MessageCardContent(BaseModel):
     description: str
     url: str
     pic_url: str
+
+    @field_validator("title")
+    @classmethod
+    def check_title(cls, v: str):
+        if not 1 <= len(v) <= 50:
+            raise ValueError("title 长度必须为 1-50")
+        return v
+
+    @field_validator("description")
+    @classmethod
+    def check_description(cls, v: str):
+        if not 1 <= len(v) <= 200:
+            raise ValueError("description 长度必须为 1-200")
+        return v
+
+    @field_validator("url", "pic_url")
+    @classmethod
+    def check_https_url(cls, v: str):
+        if len(v) > 1024 or urlparse(v).scheme != "https":
+            raise ValueError("url/pic_url 必须是长度不超过 1024 的 https 地址")
+        return v
 
 
 class MessageCard(BaseModel):
@@ -93,6 +125,13 @@ class MessageCard(BaseModel):
 class InputNotify(BaseModel):
     input_type: Literal[1] = 1
     input_second: int | None = None
+
+    @field_validator("input_second")
+    @classmethod
+    def check_input_second(cls, v: int | None):
+        if v is not None and not 0 < v <= 60:
+            raise ValueError("input_second 必须为 1-60")
+        return v
 
 
 # Message Keyboard
@@ -145,6 +184,12 @@ class InlineKeyboard(BaseModel):
 class MessageKeyboard(BaseModel):
     id: str | None = None
     content: InlineKeyboard | None = None
+
+    @model_validator(mode="after")
+    def check_id_or_content(self):
+        if (self.id is None) == (self.content is None):
+            raise ValueError("id 与 content 必须且只能提供一个")
+        return self
 
 
 # Message Audit Event

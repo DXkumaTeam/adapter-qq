@@ -311,7 +311,7 @@ class MessageStream(BaseModel):
     id: str | None = None
     """第一条不用填写，第二条需要填写第一个分片返回的 msgID"""
     index: int
-    """从 1 开始"""
+    """从 0 开始递增"""
     reset: bool | None = None
     """只能用于流式消息没有发送完成时，reset 时 index 需要从 0 开始，需要填写流式 id"""
 

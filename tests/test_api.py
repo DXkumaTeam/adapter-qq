@@ -7,12 +7,14 @@ import pytest
 
 from nonebot.adapters.qq.bot import Bot
 from nonebot.adapters.qq.config import BotInfo
+from nonebot.adapters.qq.exception import MessageSegmentConflict
 from nonebot.adapters.qq.message import MessageSegment
 from nonebot.adapters.qq.models import (
     Channel,
     InputNotify,
     MessageCard,
     MessageCardContent,
+    MessageKeyboard,
     MessageMarkdown,
 )
 
@@ -138,9 +140,7 @@ async def test_send_to_c2c_input_notify_sets_msg_type_6():
 
     await bot.send_to_c2c(
         openid="USER",
-        message=MessageSegment.input_notify(
-            InputNotify(input_type=1, input_second=30)
-        ),
+        message=MessageSegment.input_notify(InputNotify(input_type=1, input_second=30)),
         is_wakeup=True,
     )
 
@@ -168,3 +168,78 @@ def test_force_verify_image_resource_is_serialized():
         "content": "# hi",
         "force_verify_image_resource": True,
     }
+
+
+def test_segment_map_accepts_stream_segments():
+    segment = type_validate_python(
+        MessageSegment,
+        {"type": "stream", "data": {"stream": {"state": 1, "index": 0}}},
+    )
+
+    assert segment.type == "stream"
+    assert segment.data["stream"].index == 0
+
+
+def test_markdown_rejects_template_with_content():
+    with pytest.raises(ValueError, match="互斥"):
+        type_validate_python(MessageMarkdown, {"template_id": 1, "content": "content"})
+
+
+def test_keyboard_requires_exactly_one_payload():
+    with pytest.raises(ValueError, match="只能提供一个"):
+        type_validate_python(MessageKeyboard, {})
+
+
+def test_input_notify_rejects_seconds_over_60():
+    with pytest.raises(ValueError, match="1-60"):
+        InputNotify(input_second=61)
+
+
+def test_card_rejects_http_and_overlong_title():
+    with pytest.raises(ValueError, match="https"):
+        MessageCardContent(
+            title="t", description="d", url="http://a", pic_url="https://b"
+        )
+    with pytest.raises(ValueError, match="1-50"):
+        MessageCardContent(
+            title="t" * 51, description="d", url="https://a", pic_url="https://b"
+        )
+
+
+@pytest.mark.asyncio
+async def test_channel_send_ignores_card_and_input_notify_fields():
+    bot, adapter = create_bot(
+        {
+            "id": "MESSAGE",
+            "channel_id": "CHANNEL",
+            "guild_id": "GUILD",
+            "author": {"id": "BOT"},
+        }
+    )
+
+    await bot.send_to_channel(
+        channel_id="CHANNEL", message=MessageSegment.card(_card())
+    )
+    assert "card" not in adapter.requests[-1].json
+
+    await bot.send_to_channel(
+        channel_id="CHANNEL", message=MessageSegment.input_notify(InputNotify())
+    )
+    assert "input_notify" not in adapter.requests[-1].json
+
+
+@pytest.mark.asyncio
+async def test_c2c_text_is_escaped():
+    bot, adapter = create_bot()
+
+    await bot.send_to_c2c(openid="USER", message="a & b < c")
+
+    assert adapter.requests[-1].json["content"] == "a &amp; b &lt; c"
+
+
+@pytest.mark.asyncio
+async def test_is_wakeup_conflicts_with_msg_id():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict):
+        await bot.send_to_c2c(openid="USER", message="hi", msg_id="M", is_wakeup=True)
