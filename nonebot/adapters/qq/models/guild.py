@@ -88,7 +88,7 @@ class Channel(BaseModel):
     private_type: PrivateType | int | None = None
     speak_permission: SpeakPermission | int | None = None
     application_id: str | None = None
-    permissions: int | None = None
+    permissions: str | None = None
 
 
 # Member
