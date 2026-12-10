@@ -178,6 +178,34 @@ _UNSUPPORTED_SEGMENTS_BY_TARGET: dict[str, tuple[str, ...]] = {
     "guild": ("input_notify", "card", "stream", "prompt_keyboard", "action_button"),
 }
 
+# 能独立构成消息内容的段；reference/keyboard 等只能依附于内容段
+_CONTENT_SEGMENT_TYPES = frozenset(
+    {
+        "text",
+        "emoji",
+        "mention_user",
+        "mention_everyone",
+        "mention_channel",
+        "embed",
+        "ark",
+        "ark_data",
+        "markdown",
+        "input_notify",
+        "card",
+        "stream",
+        "prompt_keyboard",
+        "action_button",
+        "image",
+        "audio",
+        "video",
+        "file",
+        "file_image",
+        "file_audio",
+        "file_video",
+        "file_file",
+    }
+)
+
 
 async def _check_reply(
     bot: "Bot",
@@ -535,8 +563,9 @@ class Bot(BaseBot):
 
     @staticmethod
     def _check_empty_message(message: Message) -> None:
-        if not message or all(
-            seg.type == "text" and not seg.data.get("text", "").strip()
+        if not any(
+            seg.type in _CONTENT_SEGMENT_TYPES
+            and (seg.type != "text" or seg.data.get("text", "").strip())
             for seg in message
         ):
             raise MessageSegmentConflict("消息不能为空")

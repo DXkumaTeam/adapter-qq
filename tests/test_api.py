@@ -1281,6 +1281,29 @@ async def test_c2c_rejects_empty_message():
 
 
 @pytest.mark.asyncio
+async def test_c2c_rejects_reference_only_message():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="不能为空"):
+        await bot.send_to_c2c(
+            openid="USER", message=MessageSegment.reference("REFIDX_A")
+        )
+
+
+@pytest.mark.asyncio
+async def test_c2c_accepts_reference_with_text():
+    bot, adapter = create_bot()
+
+    await bot.send_to_c2c(
+        openid="USER", message=MessageSegment.reference("REFIDX_A") + "hi"
+    )
+
+    data = adapter.requests[-1].json
+    assert data["content"] == "hi"
+    assert data["message_reference"]["message_id"] == "REFIDX_A"
+
+
+@pytest.mark.asyncio
 async def test_group_rejects_empty_message():
     bot, _ = create_bot()
 
