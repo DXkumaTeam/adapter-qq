@@ -78,6 +78,7 @@ class MessageMarkdownParams(BaseModel):
 
 
 class MessageMarkdown(BaseModel):
+    # 文档已标废弃；QQ 端部分场景仍可用，保留兼容
     template_id: int | None = None
     custom_template_id: str | None = None
     params: list[MessageMarkdownParams] | None = None
