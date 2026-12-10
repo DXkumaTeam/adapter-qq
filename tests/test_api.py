@@ -544,3 +544,13 @@ def test_201_is_treated_as_success():
     bot, _ = create_bot()
 
     assert bot._handle_response(Response(201, content='{"id": "x"}')) == {"id": "x"}
+
+
+@pytest.mark.asyncio
+async def test_get_channel_online_nums():
+    bot, adapter = create_bot({"online_nums": 42})
+
+    result = await bot.get_channel_online_nums(channel_id="CHANNEL")
+
+    assert adapter.requests[-1].url.path == "/channels/CHANNEL/online_nums"
+    assert result.online_nums == 42

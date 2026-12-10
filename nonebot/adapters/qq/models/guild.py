@@ -260,6 +260,10 @@ class GetReactionUsersReturn(BaseModel):
     is_end: bool
 
 
+class OnlineNumsReturn(BaseModel):
+    online_nums: int
+
+
 # Audio
 class AudioStatus(IntEnum):
     START = 0
@@ -535,6 +539,7 @@ __all__ = [
     "MessageDelete",
     "MessageReaction",
     "MessageSetting",
+    "OnlineNumsReturn",
     "Paragraph",
     "ParagraphProps",
     "PatchGuildRoleReturn",
