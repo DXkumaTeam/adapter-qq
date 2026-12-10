@@ -9,7 +9,9 @@
       "username": "sender",
       "bot": false,
       "member_openid": "SENDER",
-      "member_role": "admin"
+      "member_role": "admin",
+      "member_nickname": "sender",
+      "avatar": "https://example.com/sender.png"
     },
     "mentions": [
       {
@@ -19,11 +21,13 @@
         "member_openid": "REPLIED_USER",
         "member_role": "member",
         "scope": "single",
-        "is_you": false
+        "is_you": false,
+        "member_nickname": "target"
       }
     ],
     "group_id": "GROUP",
     "group_openid": "GROUP",
+    "union_group_openid": "UNION_GROUP",
     "message_scene": {
       "source": "default",
       "ext": [
