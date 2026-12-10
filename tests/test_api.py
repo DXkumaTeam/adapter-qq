@@ -1201,3 +1201,16 @@ async def test_group_rejects_empty_message():
 
     with pytest.raises(MessageSegmentConflict, match="不能为空"):
         await bot.send_to_group(group_openid="GROUP", message="")
+
+
+@pytest.mark.asyncio
+async def test_card_allows_keyboard_segment():
+    bot, adapter = create_bot({"id": "MESSAGE"})
+
+    await bot.send_to_c2c(
+        openid="USER",
+        message=MessageSegment.card(_card())
+        + MessageSegment.keyboard(MessageKeyboard(content=InlineKeyboard())),
+    )
+
+    assert adapter.requests[-1].json["msg_type"] == 8
