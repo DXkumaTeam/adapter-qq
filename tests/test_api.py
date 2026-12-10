@@ -842,6 +842,16 @@ async def test_upload_media_image_rejects_oversized_data():
 
 
 @pytest.mark.asyncio
+async def test_channel_send_rejects_audio_segment():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="audio/video/file"):
+        await bot.send_to_channel(
+            channel_id="CHANNEL", message=MessageSegment.audio("https://e/a.silk")
+        )
+
+
+@pytest.mark.asyncio
 async def test_upload_media_image_rejects_unknown_extension():
     bot, _ = create_bot()
 
@@ -1000,3 +1010,13 @@ async def test_put_panel_target_requires_openids():
 
     with pytest.raises(ValueError, match="至少提供一个"):
         await bot.put_panel_target(panel_id="PANEL", op="add")
+
+
+@pytest.mark.asyncio
+async def test_dms_send_rejects_file_segment():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="audio/video/file"):
+        await bot.send_to_dms(
+            guild_id="GUILD", message=MessageSegment.file("https://e/a.bin")
+        )
