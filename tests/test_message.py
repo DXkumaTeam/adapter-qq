@@ -1,3 +1,5 @@
+from nonebot.compat import type_validate_python
+
 from nonebot.adapters.qq.message import Message
 from nonebot.adapters.qq.models import (
     Attachment,
@@ -124,3 +126,73 @@ def test_voice_attachment_is_audio_with_asr_fields():
             },
         )
     ]
+
+
+def test_inbound_ark_data_is_preserved_as_segment():
+    message = type_validate_python(
+        QQMessage,
+        {
+            "id": "1",
+            "content": "",
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "message_type": 3,
+            "ark_data": {
+                "ark_type": "miniapp",
+                "ark_name": "小程序",
+                "fields": {"title": "标题", "jump_url": "https://example.com"},
+            },
+        },
+    )
+
+    segments = Message.from_qq_message(message)
+
+    assert len(segments) == 1
+    assert segments[0].type == "ark_data"
+    assert segments[0].data["ark_data"].ark_name == "小程序"
+    assert segments[0].data["ark_data"].fields == {
+        "title": "标题",
+        "jump_url": "https://example.com",
+    }
+
+
+def test_inbound_nested_msg_elements_are_preserved():
+    message = type_validate_python(
+        QQMessage,
+        {
+            "id": "1",
+            "content": "",
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "message_type": 103,
+            "msg_elements": [
+                {
+                    "msg_idx": "REFIDX_A",
+                    "content": "outer",
+                    "msg_elements": [
+                        {"msg_idx": "REFIDX_B", "content": "inner"},
+                    ],
+                }
+            ],
+        },
+    )
+
+    assert message.msg_elements is not None
+    assert message.msg_elements[0].msg_elements is not None
+    assert message.msg_elements[0].msg_elements[0].content == "inner"
+
+
+def test_inbound_parallel_message_is_preserved():
+    message = type_validate_python(
+        QQMessage,
+        {
+            "id": "1",
+            "content": "",
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "message_type": 101,
+            "parallel_message": {
+                "msg_nodes": [{"message_type": 0, "content": "node"}]
+            },
+        },
+    )
+
+    assert message.parallel_message is not None
+    assert message.parallel_message.msg_nodes[0].content == "node"

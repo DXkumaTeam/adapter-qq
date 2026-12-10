@@ -1,8 +1,8 @@
 from datetime import datetime, time, timedelta, timezone
-from typing import Literal, TypeAlias
+from typing import Any, Literal, TypeAlias
 from urllib.parse import urlparse
 
-from nonebot.compat import field_validator
+from nonebot.compat import PYDANTIC_V2, field_validator
 from pydantic import BaseModel, Field
 
 
@@ -76,12 +76,35 @@ class _ReplyAuthor(BaseModel):
     member_openid: str | None = None
 
 
+class ArkData(BaseModel):
+    """接收侧结构化卡片数据（message_type=3）"""
+
+    prompt: str | None = None
+    ark_type: str | None = None
+    ark_name: str | None = None
+    fields: dict[str, Any] | None = None
+
+
 class QQReplyMessage(BaseModel):
-    content: str
+    content: str = ""
     attachments: list[Attachment] | None = None
     message_type: int | None = None
     msg_idx: str | None = None
     author: _ReplyAuthor | None = None
+    ark_data: ArkData | None = None
+    msg_elements: list["QQReplyMessage"] | None = None
+
+
+class MsgNode(BaseModel):
+    message_type: int | None = None
+    content: str | None = None
+    attachments: list[Attachment] | None = None
+    ark_data: ArkData | None = None
+    msg_elements: list[QQReplyMessage] | None = None
+
+
+class ParallelMessage(BaseModel):
+    msg_nodes: list[MsgNode]
 
 
 class QQMessage(BaseModel):
@@ -94,6 +117,8 @@ class QQMessage(BaseModel):
     message_type: int | None = None
     msg_idx: str | None = None
     msg_elements: list[QQReplyMessage] | None = None
+    ark_data: ArkData | None = None
+    parallel_message: ParallelMessage | None = None
 
 
 class UserQQMessage(QQMessage):
@@ -354,7 +379,14 @@ class MemberBlacklistOpReturn(BaseModel):
     fail_openids: list[str] = Field(default_factory=list)
 
 
+if PYDANTIC_V2:
+    QQReplyMessage.model_rebuild()
+else:
+    QQReplyMessage.update_forward_refs()
+
+
 __all__ = [
+    "ArkData",
     "Attachment",
     "AutoApproved",
     "BatchRemoveMembersReturn",
@@ -382,8 +414,10 @@ __all__ = [
     "MessageExtInfo",
     "MessagePromptKeyboard",
     "MessageStream",
+    "MsgNode",
     "MuteRecurringRule",
     "MuteScheduleRule",
+    "ParallelMessage",
     "PostC2CFilesPrepareReturn",
     "PostC2CFilesReturn",
     "PostC2CMessagesReturn",
