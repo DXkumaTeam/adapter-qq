@@ -2502,6 +2502,7 @@ class Bot(BaseBot):
                     "upload_id": upload_id,
                     "file_name": file_name,
                     "file_type": file_type,
+                    "srv_send_msg": srv_send_msg,
                 }
             )
         elif file_type is None:
@@ -2959,6 +2960,7 @@ class Bot(BaseBot):
                     "upload_id": upload_id,
                     "file_name": file_name,
                     "file_type": file_type,
+                    "srv_send_msg": srv_send_msg,
                 }
             )
         elif file_type is None:

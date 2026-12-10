@@ -566,6 +566,7 @@ async def test_large_local_file_uses_chunked_upload():
     assert file_request.json["file_name"] == "default.bin"
     assert file_request.json["file_type"] == 1
     assert file_request.json["upload_id"] == "UPLOAD"
+    assert file_request.json["srv_send_msg"] is False
 
 
 @pytest.mark.asyncio
@@ -596,6 +597,7 @@ async def test_large_group_file_uses_chunked_upload_with_file_type():
     assert file_request.json["file_name"] == "default.bin"
     assert file_request.json["file_type"] == 2
     assert file_request.json["upload_id"] == "UPLOAD"
+    assert file_request.json["srv_send_msg"] is False
 
 
 @pytest.mark.asyncio
