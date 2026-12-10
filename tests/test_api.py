@@ -503,7 +503,7 @@ async def test_small_local_file_uses_direct_upload_with_file_name():
         request for request in adapter.requests if request.url.path.endswith("/files")
     )
     assert request.url.path == "/v2/users/USER/files"
-    assert request.json["file_name"] == "default"
+    assert request.json["file_name"] == "default.bin"
     assert request.json["file_type"] == 1
     assert request.json["file_data"]
 
@@ -531,7 +531,7 @@ async def test_large_local_file_uses_chunked_upload():
     file_request = next(
         request for request in adapter.requests if request.url.path.endswith("/files")
     )
-    assert file_request.json["file_name"] == "default"
+    assert file_request.json["file_name"] == "default.bin"
     assert file_request.json["file_type"] == 1
     assert file_request.json["upload_id"] == "UPLOAD"
 
@@ -561,7 +561,7 @@ async def test_large_group_file_uses_chunked_upload_with_file_type():
     file_request = next(
         request for request in adapter.requests if request.url.path.endswith("/files")
     )
-    assert file_request.json["file_name"] == "default"
+    assert file_request.json["file_name"] == "default.bin"
     assert file_request.json["file_type"] == 2
     assert file_request.json["upload_id"] == "UPLOAD"
 
@@ -675,11 +675,7 @@ async def test_upload_prepare_md5_10m_uses_documented_window():
             "upload_id": "UPLOAD",
             "block_size": len(data),
             "parts": [{"index": 0, "presigned_url": "https://upload/part"}],
-            "upload_config": {
-                "concurrency": 1,
-                "retry_timeout": 5,
-                "retry_delay": 1,
-            },
+            "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
         }
     )
 
@@ -696,6 +692,13 @@ async def test_upload_prepare_md5_10m_uses_documented_window():
     assert (
         hashlib.md5(data[:MD5_10M_BYTES]).hexdigest() != hashlib.md5(data).hexdigest()
     )
+    finish_request = next(
+        request
+        for request in adapter.requests
+        if request.url.path.endswith("/upload_part_finish")
+    )
+    assert prepare_request.json["file_size"] == str(len(data))
+    assert finish_request.json["block_size"] == str(len(data))
 
 
 @pytest.mark.asyncio
@@ -785,3 +788,31 @@ async def test_ark_segment_still_sets_msg_type_3():
     )
 
     assert adapter.requests[-1].json["msg_type"] == 3
+
+
+@pytest.mark.asyncio
+async def test_chunk_part_uses_part_block_size():
+    data = b"x" * (5 * 1024 * 1024 + 1)
+    bot, adapter = create_bot(
+        {
+            "upload_id": "UPLOAD",
+            "block_size": len(data),
+            "parts": [
+                {
+                    "index": 0,
+                    "presigned_url": "https://upload/part",
+                    "block_size": 5,
+                }
+            ],
+            "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
+        }
+    )
+
+    await bot.send_to_c2c(openid="USER", message=MessageSegment.file_image(data))
+
+    finish_request = next(
+        request
+        for request in adapter.requests
+        if request.url.path.endswith("/upload_part_finish")
+    )
+    assert finish_request.json["block_size"] == "5"
