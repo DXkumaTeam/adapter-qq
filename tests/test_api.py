@@ -929,30 +929,22 @@ def test_menu_link_must_be_https():
         MenuItem(type="link", link="http://example.com")
 
 
-def test_panel_limits_items_and_openids():
+def test_panel_limits_request_items():
     with pytest.raises(ValueError, match="20"):
         Panel(items=[PanelItem() for _ in range(21)])
-    with pytest.raises(ValueError, match="20"):
-        PanelRecord(
-            panel_id="P",
-            scope="c2c",
-            target_type="specific",
-            panel=Panel(),
-            user_openids=[str(i) for i in range(21)],
-        )
 
 
-def test_panel_target_type_requires_matching_openids():
-    with pytest.raises(ValueError, match="必须提供"):
-        PanelRecord(panel_id="P", scope="c2c", target_type="specific", panel=Panel())
-    with pytest.raises(ValueError, match="不能提供"):
-        PanelRecord(
-            panel_id="P",
-            scope="c2c",
-            target_type="all",
-            panel=Panel(),
-            user_openids=["U"],
-        )
+def test_panel_record_tolerates_server_values():
+    # 响应模型不套用请求侧限制：服务端可返回超过 20 个 openid 或未配 target_type
+    record = PanelRecord(
+        panel_id="P",
+        scope="c2c",
+        target_type="all",
+        panel=Panel(),
+        user_openids=[str(i) for i in range(21)],
+    )
+
+    assert len(record.user_openids) == 21
 
 
 @pytest.mark.asyncio

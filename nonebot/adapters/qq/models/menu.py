@@ -125,23 +125,6 @@ class PanelRecord(BaseModel):
     user_openids: list[str] | None = None
     group_openids: list[str] | None = None
 
-    @field_validator("user_openids", "group_openids")
-    @classmethod
-    def check_openids(cls, v: list[str] | None):
-        if v is not None and len(v) > 20:
-            raise ValueError("openid 列表每次不能超过 20 个")
-        return v
-
-    @model_validator(mode="after")
-    def check_target(self):
-        if self.target_type == "all" and (self.user_openids or self.group_openids):
-            raise ValueError("target_type=all 时不能提供 openid 列表")
-        if self.target_type == "specific" and not (
-            self.user_openids or self.group_openids
-        ):
-            raise ValueError("target_type=specific 时必须提供 openid 列表")
-        return self
-
 
 class PanelListReturn(BaseModel):
     records: list[PanelRecord]
