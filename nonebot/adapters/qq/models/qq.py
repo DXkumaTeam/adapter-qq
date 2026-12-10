@@ -130,6 +130,7 @@ class PostC2CFilesReturn(BaseModel):
 class UploadPartItem(BaseModel):
     index: int
     presigned_url: str
+    block_size: int | None = None
 
 
 class UploadConfig(BaseModel):

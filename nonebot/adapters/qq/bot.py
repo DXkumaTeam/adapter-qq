@@ -117,10 +117,10 @@ if TYPE_CHECKING:
 # 分片转存 BDH 通道异常，请重试
 FILE_BDH_ERROR_CODE = 40093001
 
-DEFAULT_FILENAME = "default"
+DEFAULT_FILENAME = "default.bin"
 
 # 文档规定 file_data 二进制直传上限为 5 MB，超过后走分片上传
-FILE_UPLOAD_DIRECT_LIMIT = 5 * 1024 * 1024
+FILE_UPLOAD_DIRECT_LIMIT = 5 * 1000 * 1000
 
 # markdown 段可以直接合并这些结构化标签段的字符串表示：它们不需要转义，且
 # 消息本身已经显式带了 markdown 段，不存在"隐式转 markdown"的问题。
@@ -2186,19 +2186,25 @@ class Bot(BaseBot):
             md5_10m=hashlib.md5(file_data[: 10 * 1024 * 1024]).hexdigest(),
         )
         semaphore = asyncio.Semaphore(prepare.upload_config.concurrency)
-        tasks = [
-            asyncio.create_task(
-                self._c2c_upload_part(
-                    openid,
-                    prepare.upload_id,
-                    part.index,
-                    part.presigned_url,
-                    file_data[i * prepare.block_size : (i + 1) * prepare.block_size],
-                    semaphore,
+        tasks = []
+        offset = 0
+        for part in prepare.parts:
+            size = part.block_size or prepare.block_size
+            tasks.append(
+                asyncio.create_task(
+                    self._c2c_upload_part(
+                        openid,
+                        prepare.upload_id,
+                        part.index,
+                        part.presigned_url,
+                        file_data[offset : offset + size],
+                        semaphore,
+                        prepare.upload_config.retry_timeout,
+                        prepare.upload_config.retry_delay,
+                    )
                 )
             )
-            for i, part in enumerate(prepare.parts)
-        ]
+            offset += size
         try:
             await asyncio.gather(*tasks)
         finally:
@@ -2222,8 +2228,12 @@ class Bot(BaseBot):
         presigned_url: str,
         data: bytes,
         semaphore: asyncio.Semaphore | None = None,
-        max_attempts: int = 3,
+        retry_timeout: int = 15,
+        retry_delay: int = 5,
+        max_attempts: int | None = None,
     ) -> None:
+        if max_attempts is None:
+            max_attempts = max(1, retry_timeout // max(retry_delay, 1) + 1)
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
 
@@ -2242,7 +2252,7 @@ class Bot(BaseBot):
                 except ActionFailed as e:
                     if e.code != FILE_BDH_ERROR_CODE or attempt == max_attempts - 1:
                         raise
-                    await asyncio.sleep(5)
+                    await asyncio.sleep(retry_delay)
                 else:
                     break
 
@@ -2266,7 +2276,7 @@ class Bot(BaseBot):
             json={
                 "file_type": file_type,
                 "file_name": file_name,
-                "file_size": file_size,
+                "file_size": str(file_size),
                 "md5": md5,
                 "sha1": sha1,
                 "md5_10m": md5_10m,
@@ -2293,7 +2303,7 @@ class Bot(BaseBot):
             json={
                 "upload_id": upload_id,
                 "part_index": part_index,
-                "block_size": block_size,
+                "block_size": str(block_size),
                 "md5": md5,
             },
         )
@@ -2442,19 +2452,25 @@ class Bot(BaseBot):
             md5_10m=hashlib.md5(file_data[: 10 * 1024 * 1024]).hexdigest(),
         )
         semaphore = asyncio.Semaphore(prepare.upload_config.concurrency)
-        tasks = [
-            asyncio.create_task(
-                self._group_upload_part(
-                    group_openid,
-                    prepare.upload_id,
-                    part.index,
-                    part.presigned_url,
-                    file_data[i * prepare.block_size : (i + 1) * prepare.block_size],
-                    semaphore,
+        tasks = []
+        offset = 0
+        for part in prepare.parts:
+            size = part.block_size or prepare.block_size
+            tasks.append(
+                asyncio.create_task(
+                    self._group_upload_part(
+                        group_openid,
+                        prepare.upload_id,
+                        part.index,
+                        part.presigned_url,
+                        file_data[offset : offset + size],
+                        semaphore,
+                        prepare.upload_config.retry_timeout,
+                        prepare.upload_config.retry_delay,
+                    )
                 )
             )
-            for i, part in enumerate(prepare.parts)
-        ]
+            offset += size
         try:
             await asyncio.gather(*tasks)
         finally:
@@ -2478,8 +2494,12 @@ class Bot(BaseBot):
         presigned_url: str,
         data: bytes,
         semaphore: asyncio.Semaphore | None = None,
-        max_attempts: int = 3,
+        retry_timeout: int = 15,
+        retry_delay: int = 5,
+        max_attempts: int | None = None,
     ) -> None:
+        if max_attempts is None:
+            max_attempts = max(1, retry_timeout // max(retry_delay, 1) + 1)
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
 
@@ -2498,7 +2518,7 @@ class Bot(BaseBot):
                 except ActionFailed as e:
                     if e.code != FILE_BDH_ERROR_CODE or attempt == max_attempts - 1:
                         raise
-                    await asyncio.sleep(5)
+                    await asyncio.sleep(retry_delay)
                 else:
                     break
 
@@ -2522,7 +2542,7 @@ class Bot(BaseBot):
             json={
                 "file_type": file_type,
                 "file_name": file_name,
-                "file_size": file_size,
+                "file_size": str(file_size),
                 "md5": md5,
                 "sha1": sha1,
                 "md5_10m": md5_10m,
@@ -2549,7 +2569,7 @@ class Bot(BaseBot):
             json={
                 "upload_id": upload_id,
                 "part_index": part_index,
-                "block_size": block_size,
+                "block_size": str(block_size),
                 "md5": md5,
             },
         )
