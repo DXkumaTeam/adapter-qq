@@ -28,6 +28,7 @@ from .models import (
     QQReplyMessage,
     Reply,
     RichText,
+    SubscribeMsgTemplateResult,
     Thread,
     User,
 )
@@ -130,6 +131,9 @@ class EventType(str, Enum):
     GROUP_MEMBER_REMOVE = "GROUP_MEMBER_REMOVE"
 
     GROUP_JOIN_REQUEST = "GROUP_JOIN_REQUEST"
+
+    # SUBSCRIBE_MESSAGE
+    SUBSCRIBE_MESSAGE_STATUS = "SUBSCRIBE_MESSAGE_STATUS"
 
 
 class Event(BaseEvent):
@@ -416,6 +420,7 @@ class GroupMessageCreateEvent(QQMessageEvent):
     author: GroupMemberAuthor
     group_id: str
     group_openid: str
+    union_group_openid: str | None = None
 
     @override
     def get_message(self) -> Message:
@@ -682,6 +687,7 @@ class GroupRobotEvent(NoticeEvent):
     timestamp: datetime
     group_openid: str
     op_member_openid: str
+    union_group_openid: str | None = None
 
     @override
     def get_user_id(self) -> str:
@@ -717,6 +723,7 @@ class GroupMemberEvent(NoticeEvent):
     timestamp: datetime
     group_openid: str
     member_openid: str
+    union_group_openid: str | None = None
 
     @override
     def get_user_id(self) -> str:
@@ -736,6 +743,8 @@ class GroupMemberAddEvent(GroupMemberEvent):
 class GroupMemberRemoveEvent(GroupMemberEvent):
     __type__ = EventType.GROUP_MEMBER_REMOVE
 
+    user_openid: str | None = None
+
 
 @register_event_class
 class GroupJoinRequestEvent(NoticeEvent, JoinRequest):
@@ -751,6 +760,25 @@ class GroupJoinRequestEvent(NoticeEvent, JoinRequest):
     @override
     def get_session_id(self) -> str:
         return f"group_{self.group_openid}_{self.member_openid}"
+
+
+@register_event_class
+class SubscribeMessageStatusEvent(NoticeEvent):
+    __type__ = EventType.SUBSCRIBE_MESSAGE_STATUS
+
+    group_openid: str | None = None
+    openid: str | None = None
+    result: list[SubscribeMsgTemplateResult]
+
+    @override
+    def get_user_id(self) -> str:
+        return self.openid or self.group_openid or ""
+
+    @override
+    def get_session_id(self) -> str:
+        if self.group_openid:
+            return f"group_{self.group_openid}_{self.openid or ''}"
+        return f"friend_{self.openid or ''}"
 
 
 __all__ = [
@@ -831,4 +859,5 @@ __all__ = [
     "QQMessageEvent",
     "ReadyEvent",
     "ResumedEvent",
+    "SubscribeMessageStatusEvent",
 ]

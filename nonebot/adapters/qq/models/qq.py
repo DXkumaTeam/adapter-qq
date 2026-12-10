@@ -11,6 +11,8 @@ class FriendAuthor(BaseModel):
     user_openid: str
     union_openid: str | None = None
     username: str | None = None
+    avatar: str | None = None
+    bot: bool = False
 
 
 class GroupMemberAuthor(BaseModel):
@@ -20,6 +22,8 @@ class GroupMemberAuthor(BaseModel):
     member_role: Literal["member", "admin", "owner"]
     union_openid: str | None = None
     username: str | None = None
+    member_nickname: str | None = None
+    avatar: str | None = None
 
 
 class GroupMentionUser(BaseModel):
@@ -29,12 +33,14 @@ class GroupMentionUser(BaseModel):
     is_you: bool
     member_openid: str
     username: str
+    member_nickname: str | None = None
 
 
 class GroupMentionEveryone(BaseModel):
     scope: Literal["all"]
     is_you: Literal[True]
     username: str
+    member_nickname: str | None = None
 
 
 GroupMention: TypeAlias = GroupMentionUser | GroupMentionEveryone
@@ -173,6 +179,7 @@ class GroupInfoReturn(BaseModel):
     group_class_text: str
     group_tags: list[str]
     group_member_num: int
+    union_group_openid: str | None = None
 
 
 class GroupBotStateReturn(BaseModel):
@@ -260,6 +267,15 @@ class JoinRequest(BaseModel):
 class JoinRequestListReturn(BaseModel):
     list: list[JoinRequest]
     next_cursor: str
+
+
+class SubscribeMsgTemplateResult(BaseModel):
+    template_id: int | None = None
+    custom_template_id: str | None = None
+    op: int
+    subscribe_id: str | None = None
+    subscribe_ts: int | None = None
+    update_ts: int | None = None
 
 
 class AutoApproved(BaseModel):
@@ -399,6 +415,7 @@ __all__ = [
     "QQReplyMessage",
     "ReviewQA",
     "SetMemberMuteState",
+    "SubscribeMsgTemplateResult",
     "UserQQMessage",
     "VerifyInfo",
 ]
