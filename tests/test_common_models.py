@@ -92,3 +92,26 @@ def test_ark_requires_template_and_kv():
 def test_ark_kv_requires_value_or_obj():
     with pytest.raises(ValueError, match="缺少 value 或 obj"):
         MessageArk(template_id=23, kv=[MessageArkKv(key="#list#")])
+
+
+def test_button_label_and_modal_limits():
+    from nonebot.adapters.qq.models import Modal, RenderData
+
+    with pytest.raises(ValueError, match="10"):
+        RenderData(label="一" * 11)
+    with pytest.raises(ValueError, match="40"):
+        Modal(content="一" * 41)
+    with pytest.raises(ValueError, match="4"):
+        Modal(confirm_text="一二三四五")
+
+
+def test_action_data_required_for_callback_and_command():
+    from nonebot.adapters.qq.models import Action
+
+    with pytest.raises(ValueError, match="必填"):
+        Action(type=1)
+    with pytest.raises(ValueError, match="必填"):
+        Action(type=2)
+
+    assert Action(type=0).data is None
+    assert Action(type=1, data="callback").data == "callback"

@@ -153,6 +153,20 @@ class Modal(BaseModel):
     confirm_text: str | None = None
     cancel_text: str | None = None
 
+    @field_validator("content")
+    @classmethod
+    def check_content(cls, v: str | None):
+        if v is not None and len(v) > 40:
+            raise ValueError("modal content 最多 40 个字符")
+        return v
+
+    @field_validator("confirm_text", "cancel_text")
+    @classmethod
+    def check_button_text(cls, v: str | None):
+        if v is not None and len(v) > 4:
+            raise ValueError("modal 按钮文字最多 4 个字符")
+        return v
+
 
 class Action(BaseModel):
     type: int | None = None
@@ -166,11 +180,24 @@ class Action(BaseModel):
     click_limit: int | None = None  # deprecated
     at_bot_show_channel_list: bool | None = None  # deprecated
 
+    @model_validator(mode="after")
+    def check_data(self):
+        if self.type in (1, 2) and self.data is None:
+            raise ValueError("action.data 在 type=1/2 时必填")
+        return self
+
 
 class RenderData(BaseModel):
     label: str | None = None
     visited_label: str | None = None
     style: int | None = None
+
+    @field_validator("label")
+    @classmethod
+    def check_label(cls, v: str | None):
+        if v is not None and len(v) > 10:
+            raise ValueError("按钮 label 最多 10 个字符")
+        return v
 
 
 class Button(BaseModel):
