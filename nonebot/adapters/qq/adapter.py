@@ -37,6 +37,7 @@ from .models import (
     Hello,
     Identify,
     InvalidSession,
+    Opcode,
     Payload,
     PayloadType,
     Reconnect,
@@ -467,10 +468,15 @@ class Adapter(BaseAdapter):
         if isinstance(payload, Dispatch):
             self.dispatch_event(bot, payload)
 
-        return Response(200)
+        return Response(
+            200,
+            content=json.dumps({"op": Opcode.HTTP_CALLBACK_ACK, "d": 0}),
+        )
 
     def _get_ed25519_key(self, bot: Bot) -> Ed25519PrivateKey:
         secret = bot.bot_info.secret.encode()
+        if not secret:
+            raise ValueError("Bot secret cannot be empty")
         seed = secret
         while len(seed) < 32:
             seed += secret
@@ -519,7 +525,11 @@ class Adapter(BaseAdapter):
             log("ERROR", "Failed to create public key", e)
             return Response(500, content="Failed to create public key")
 
-        signature = binascii.unhexlify(signature)
+        try:
+            signature = binascii.unhexlify(signature)
+        except (binascii.Error, ValueError):
+            log("WARNING", "Signature is not valid hex")
+            return Response(403, content="Invalid signature")
         if len(signature) != 64 or signature[63] & 224 != 0:
             log("WARNING", "Invalid signature in request")
             return Response(403, content="Invalid signature")

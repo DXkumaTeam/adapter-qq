@@ -785,3 +785,9 @@ async def test_ark_segment_still_sets_msg_type_3():
     )
 
     assert adapter.requests[-1].json["msg_type"] == 3
+
+
+def test_handle_audit_accepts_null_data():
+    bot, _ = create_bot()
+
+    bot._handle_audit(Response(200, content='{"data": null}'))
