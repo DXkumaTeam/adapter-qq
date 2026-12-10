@@ -104,13 +104,13 @@ class Emoji(MessageSegment):
 class MentionUser(MessageSegment):
     @override
     def __str__(self) -> str:
-        return f'<qqbot-at-user id="{self.data["user_id"]}" />'
+        return f"<@{self.data['user_id']}>"
 
 
 class MentionEveryone(MessageSegment):
     @override
     def __str__(self) -> str:
-        return "<qqbot-at-everyone />"
+        return "@everyone"
 
 
 class MentionChannel(MessageSegment):
