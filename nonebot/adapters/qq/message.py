@@ -188,8 +188,8 @@ class MessageSegment(BaseMessageSegment["Message"]):
     @staticmethod
     def stream(
         state: Literal[1, 10, 11, 20],
-        _id: str | None,
-        index: int,
+        _id: str | None = None,
+        index: int = 0,
         reset: bool | None = None,
     ) -> "Stream":
         _data = {
@@ -509,6 +509,101 @@ class Keyboard(MessageSegment):
         return instance
 
 
+class _ActionButtonData(TypedDict):
+    action_button: MessageActionButton
+
+
+@dataclass
+class ActionButton(MessageSegment):
+    """当前文档已不再列为发送字段，保留兼容。"""
+
+    if TYPE_CHECKING:
+        data: _ActionButtonData
+
+    @override
+    def __str__(self) -> str:
+        return f"<action_button:{self.data['action_button']!r}>"
+
+    @classmethod
+    @override
+    def _validate(cls, value) -> Self:
+        instance = super()._validate(value)
+        if "action_button" not in instance.data:
+            raise ValueError(
+                "Expected dict with 'action_button' in 'data' for ActionButton,"
+                f" got {value}"
+            )
+        if not isinstance(
+            action_button := instance.data["action_button"], MessageActionButton
+        ):
+            instance.data["action_button"] = type_validate_python(
+                MessageActionButton, action_button
+            )
+        return instance
+
+
+class _PromptKeyboardData(TypedDict):
+    prompt_keyboard: MessagePromptKeyboard
+
+
+@dataclass
+class PromptKeyboard(MessageSegment):
+    """当前文档已不再列为发送字段，保留兼容。"""
+
+    if TYPE_CHECKING:
+        data: _PromptKeyboardData
+
+    @override
+    def __str__(self) -> str:
+        return f"<prompt_keyboard:{self.data['prompt_keyboard']!r}>"
+
+    @classmethod
+    @override
+    def _validate(cls, value) -> Self:
+        instance = super()._validate(value)
+        if "prompt_keyboard" not in instance.data:
+            raise ValueError(
+                "Expected dict with 'prompt_keyboard' in 'data' for PromptKeyboard,"
+                f" got {value}"
+            )
+        if not isinstance(
+            prompt_keyboard := instance.data["prompt_keyboard"],
+            MessagePromptKeyboard,
+        ):
+            instance.data["prompt_keyboard"] = type_validate_python(
+                MessagePromptKeyboard, prompt_keyboard
+            )
+        return instance
+
+
+class _StreamData(TypedDict):
+    stream: MessageStream
+
+
+@dataclass
+class Stream(MessageSegment):
+    """普通 messages 接口不再列出该字段；`send_to_c2c` 改走流式消息接口。"""
+
+    if TYPE_CHECKING:
+        data: _StreamData
+
+    @override
+    def __str__(self) -> str:
+        return f"<stream:{self.data['stream']!r}>"
+
+    @classmethod
+    @override
+    def _validate(cls, value) -> Self:
+        instance = super()._validate(value)
+        if "stream" not in instance.data:
+            raise ValueError(
+                f"Expected dict with 'stream' in 'data' for Stream, got {value}"
+            )
+        if not isinstance(stream := instance.data["stream"], MessageStream):
+            instance.data["stream"] = type_validate_python(MessageStream, stream)
+        return instance
+
+
 SEGMENT_TYPE_MAP: dict[str, type[MessageSegment]] = {
     "text": Text,
     "emoji": Emoji,
@@ -529,49 +624,10 @@ SEGMENT_TYPE_MAP: dict[str, type[MessageSegment]] = {
     "markdown": Markdown,
     "keyboard": Keyboard,
     "reference": Reference,
+    "stream": Stream,
+    "prompt_keyboard": PromptKeyboard,
+    "action_button": ActionButton,
 }
-
-
-class _ActionButtonData(TypedDict):
-    action_button: MessageActionButton
-
-
-@dataclass
-class ActionButton(MessageSegment):
-    if TYPE_CHECKING:
-        data: _ActionButtonData
-
-    @override
-    def __str__(self) -> str:
-        return f"<action_button:{self.data['action_button']!r}>"
-
-
-class _PromptKeyboardData(TypedDict):
-    prompt_keyboard: MessagePromptKeyboard
-
-
-@dataclass
-class PromptKeyboard(MessageSegment):
-    if TYPE_CHECKING:
-        data: _PromptKeyboardData
-
-    @override
-    def __str__(self) -> str:
-        return f"<prompt_keyboard:{self.data['prompt_keyboard']!r}>"
-
-
-class _StreamData(TypedDict):
-    stream: MessageStream
-
-
-@dataclass
-class Stream(MessageSegment):
-    if TYPE_CHECKING:
-        data: _StreamData
-
-    @override
-    def __str__(self) -> str:
-        return f"<stream:{self.data['stream']!r}>"
 
 
 class Message(BaseMessage[MessageSegment]):
@@ -691,11 +747,9 @@ class Message(BaseMessage[MessageSegment]):
         #         "message": message.msg_elements[0]
         #     }))
         if (
-            isinstance(message, QQMessage)
-            and message.parallel_message
-            and message.message_type == 101
-        ):
-            for index, node in enumerate(message.parallel_message.msg_nodes):
+            parallel_message := getattr(message, "parallel_message", None)
+        ) and message.message_type == 101:
+            for index, node in enumerate(parallel_message.msg_nodes):
                 if index and node.content:
                     msg.append(Text("text", {"text": "\n"}))
                 cls._extend_qq_content(
@@ -775,7 +829,6 @@ class Message(BaseMessage[MessageSegment]):
                 "mention_user",
                 "mention_everyone",
                 "mention_channel",
-                "ark_data",
             )
         )
 

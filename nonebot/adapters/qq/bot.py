@@ -445,6 +445,10 @@ class Bot(BaseBot):
     ) -> dict[str, Any]:
         kwargs = {}
         content = message.extract_content(escape_text) or None
+        if content is None and (ark_data := message["ark_data"]):
+            # 接收侧卡片没有可回传的 ark 模板，退化为可读文本，避免空消息
+            card = ark_data[-1].data["ark_data"]
+            content = card.prompt or (f"[{card.ark_name}]" if card.ark_name else None)
         kwargs["content"] = content
         if embed := (message["embed"] or None):
             kwargs["embed"] = embed[-1].data["embed"]

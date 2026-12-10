@@ -7,7 +7,8 @@ import pytest
 
 from nonebot.adapters.qq.bot import Bot
 from nonebot.adapters.qq.config import BotInfo
-from nonebot.adapters.qq.models import Channel
+from nonebot.adapters.qq.message import Message, MessageSegment
+from nonebot.adapters.qq.models import Channel, QQMessage
 
 
 class CapturingAdapter:
@@ -99,3 +100,39 @@ def test_channel_parses_string_permissions():
     )
 
     assert channel.permissions == "0"
+
+
+@pytest.mark.asyncio
+async def test_ark_data_without_text_uses_prompt_as_content():
+    bot, adapter = create_bot()
+    message = Message.from_qq_message(
+        QQMessage(
+            id="1",
+            content="",
+            timestamp="2024-01-01T00:00:00+00:00",
+            message_type=3,
+            ark_data={"prompt": "卡片摘要", "ark_name": "小程序"},
+        )
+    )
+
+    await bot.send_to_c2c(openid="USER", message=message)
+
+    assert adapter.requests[-1].json["content"] == "卡片摘要"
+
+
+@pytest.mark.asyncio
+async def test_ark_data_with_text_keeps_text_only():
+    bot, adapter = create_bot()
+    message = Message.from_qq_message(
+        QQMessage(
+            id="1",
+            content="",
+            timestamp="2024-01-01T00:00:00+00:00",
+            message_type=3,
+            ark_data={"prompt": "卡片摘要", "ark_name": "小程序"},
+        )
+    )
+
+    await bot.send_to_c2c(openid="USER", message=message + MessageSegment.text("hi"))
+
+    assert adapter.requests[-1].json["content"] == "hi"
