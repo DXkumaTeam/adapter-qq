@@ -253,6 +253,8 @@ class ChannelDeleteEvent(ChannelEvent):
 class AudioOrLiveChannelMemberEvent(NoticeEvent):
     guild_id: str
     channel_id: str
+    channel_type: int | None = None
+    """2-音视频子频道 5-直播子频道"""
     user_id: str
     op_user_id: str | None = None
     timestamp: datetime

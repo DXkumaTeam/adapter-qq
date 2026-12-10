@@ -242,6 +242,7 @@ def test_audio_channel_member_events_are_registered():
     data = {
         "guild_id": "GUILD",
         "channel_id": "CHANNEL",
+        "channel_type": 2,
         "user_id": "USER",
         "timestamp": "2026-07-20T21:54:38+08:00",
     }
@@ -249,5 +250,6 @@ def test_audio_channel_member_events_are_registered():
     enter = type_validate_python(AudioOrLiveChannelMemberEnterEvent, data)
     exit_event = type_validate_python(AudioOrLiveChannelMemberExitEvent, data)
 
+    assert enter.channel_type == 2
     assert enter.get_session_id() == "guild_GUILD_channel_CHANNEL_USER"
     assert exit_event.get_user_id() == "USER"
