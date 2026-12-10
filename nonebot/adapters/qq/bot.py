@@ -3325,6 +3325,8 @@ class Bot(BaseBot):
         cursor: str | None = None,
         limit: int | None = None,
     ) -> JoinRequestListReturn:
+        if limit is not None and not 1 <= limit <= 50:
+            raise ValueError("limit 必须为 1-50")
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(
@@ -3529,6 +3531,8 @@ class Bot(BaseBot):
         # 文档请求体仅列 member_openids，保留该额外字段兼容
         add_to_member_blacklist: bool | None = None,
     ) -> BatchRemoveMembersReturn:
+        if not 1 <= len(member_openids) <= 20:
+            raise ValueError("member_openids 必须为 1-20 个")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath(
@@ -3553,6 +3557,8 @@ class Bot(BaseBot):
         cursor: str | None = None,
         limit: int | None = None,
     ) -> GroupMemberBlacklistReturn:
+        if limit is not None and not 1 <= limit <= 100:
+            raise ValueError("limit 必须为 1-100")
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(

@@ -1414,3 +1414,24 @@ async def test_upload_prepare_rejects_file_over_200mb():
             sha1="s",
             md5_10m="m10",
         )
+
+
+@pytest.mark.asyncio
+async def test_group_list_limits():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="1-50"):
+        await bot.get_group_join_request_list(group_id="GROUP", limit=51)
+
+    with pytest.raises(ValueError, match="1-100"):
+        await bot.get_group_member_blacklist(group_openid="GROUP", limit=101)
+
+
+@pytest.mark.asyncio
+async def test_batch_remove_group_members_limit():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="1-20"):
+        await bot.batch_remove_group_members(
+            group_openid="GROUP", member_openids=["U"] * 21
+        )
