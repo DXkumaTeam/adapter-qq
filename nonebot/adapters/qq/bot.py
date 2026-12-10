@@ -816,7 +816,9 @@ class Bot(BaseBot):
         elif kwargs.get("input_notify"):
             msg_type = 6
         elif kwargs.get("embed"):
-            msg_type = 4
+            raise MessageSegmentConflict(
+                "embed 段不支持在单聊/群聊消息中发送，请改用 markdown 或 ark 段"
+            )
         elif kwargs.get("ark"):
             msg_type = 3
         elif (
@@ -886,7 +888,9 @@ class Bot(BaseBot):
         if kwargs.get("card"):
             msg_type = 8
         elif kwargs.get("embed"):
-            msg_type = 4
+            raise MessageSegmentConflict(
+                "embed 段不支持在单聊/群聊消息中发送，请改用 markdown 或 ark 段"
+            )
         elif kwargs.get("ark"):
             msg_type = 3
         elif kwargs.get("markdown") or kwargs.get("keyboard"):
