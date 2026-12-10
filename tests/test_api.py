@@ -12,6 +12,7 @@ from nonebot.adapters.qq.event import C2CMsgReceiveEvent, GroupMsgReceiveEvent
 from nonebot.adapters.qq.message import MessageSegment
 from nonebot.adapters.qq.models import (
     Channel,
+    GroupAction,
     InputNotify,
     Menu,
     MenuItem,
@@ -114,6 +115,7 @@ def test_channel_parses_string_permissions():
     assert channel.permissions == "0"
 
 
+<<<<<<< HEAD
 GUILD_MESSAGE_RESPONSE = {
     "id": "MESSAGE",
     "channel_id": "CHANNEL",
@@ -367,3 +369,71 @@ async def test_get_panels_and_panel_detail():
     detail = await bot.get_panel(panel_id="PANEL")
     assert adapter.requests[-1].url.path == "/v2/panels/PANEL"
     assert detail.panel_id == "PANEL"
+
+
+@pytest.mark.asyncio
+async def test_join_approval_strategy_crud():
+    bot, adapter = create_bot(
+        {
+            "strategy_id": "STRATEGY",
+            "is_enable": "on",
+            "expire_at": "2027-08-05T15:30:16+08:00",
+        }
+    )
+
+    created = await bot.post_join_approval_strategy(
+        group_openids=["GROUP"], is_enable="on"
+    )
+    assert adapter.requests[-1].url.path == "/v2/groups/join_approval_strategy"
+    assert adapter.requests[-1].json == {
+        "group_openids": ["GROUP"],
+        "is_enable": "on",
+    }
+    assert created.strategy_id == "STRATEGY"
+
+    adapter.response_content = {"is_enable": "off"}
+    updated = await bot.patch_join_approval_strategy(
+        strategy_id="STRATEGY",
+        is_enable="off",
+        group_action=GroupAction(op="del", group_openids=["GROUP"]),
+    )
+    assert adapter.requests[-1].json == {
+        "is_enable": "off",
+        "group_action": {"op": "del", "group_openids": ["GROUP"]},
+    }
+    assert updated.is_enable == "off"
+
+    await bot.delete_join_approval_strategy(strategy_id="STRATEGY")
+    assert adapter.requests[-1].method == "DELETE"
+
+    await bot.execute_join_approval_strategy(strategy_id="STRATEGY")
+    assert adapter.requests[-1].url.path == (
+        "/v2/groups/join_approval_strategy/STRATEGY/execute"
+    )
+
+
+@pytest.mark.asyncio
+async def test_join_approval_strategy_list_and_whitelist():
+    bot, adapter = create_bot(
+        {
+            "strategies": [{"strategy_id": "STRATEGY", "is_enable": "on"}],
+            "next_cursor": "",
+        }
+    )
+
+    result = await bot.get_join_approval_strategies(limit=10)
+    assert adapter.requests[-1].url.query["limit"] == "10"
+    assert result.strategies[0].strategy_id == "STRATEGY"
+
+    adapter.response_content = {
+        "strategy_id": "STRATEGY",
+        "whitelist_user_count": 2,
+    }
+    whitelist = await bot.post_join_approval_strategy_whitelist_users(
+        strategy_id="STRATEGY", op="add", whitelist_users=["123"]
+    )
+    assert adapter.requests[-1].json == {
+        "op": "add",
+        "whitelist_users": ["123"],
+    }
+    assert whitelist.whitelist_user_count == 2
