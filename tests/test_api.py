@@ -14,6 +14,7 @@ class CapturingAdapter:
     def __init__(self, response_content: dict[str, Any] | None = None):
         self.requests: list[Request] = []
         self.response_content = response_content or {}
+        self.response_headers: dict[str, str] = {}
 
     def get_auth_base(self) -> URL:
         return URL("https://api.bot.qq.com/app/getAppAccessToken")
@@ -28,7 +29,11 @@ class CapturingAdapter:
                 200,
                 content=json.dumps({"access_token": "TOKEN", "expires_in": 7200}),
             )
-        return Response(200, content=json.dumps(self.response_content))
+        return Response(
+            200,
+            headers=self.response_headers,
+            content=json.dumps(self.response_content),
+        )
 
     async def _call_api(self, bot: Bot, api: str, **data: Any) -> Any:
         handler = getattr(type(bot), api)
@@ -120,7 +125,7 @@ async def test_media_image_prepare_complete_and_list():
     )
     assert adapter.requests[-1].url.path == "/v2/media-images/prepare"
     assert adapter.requests[-1].json["content_type"] == "image/png"
-    assert adapter.requests[-1].json["file_size"] == "4"
+    assert adapter.requests[-1].json["file_size"] == 4
     assert prepare.upload_id == "UPLOAD"
 
     adapter.response_content = {
@@ -213,3 +218,28 @@ async def test_upload_media_image_rejects_content_type_mismatch():
         await bot.upload_media_image(
             file_name="a.png", content_type="image/jpeg", data=b"data"
         )
+
+
+@pytest.mark.asyncio
+async def test_upload_media_image_completes_with_etag():
+    bot, adapter = create_bot(
+        {
+            "upload_id": "UPLOAD",
+            "presigned_url": "https://upload.example.com/a.png",
+            "expires_in": 60,
+            "image_id": "IMAGE",
+            "url": "qqbot-media://image/v1/token",
+        }
+    )
+    adapter.response_headers = {"ETag": '"abc123"'}
+
+    await bot.upload_media_image(
+        file_name="a.png", content_type="image/png", data=b"data"
+    )
+
+    complete_request = next(
+        request
+        for request in adapter.requests
+        if request.url.path.endswith("/v2/media-images/complete")
+    )
+    assert complete_request.json["md5"] == "abc123"
