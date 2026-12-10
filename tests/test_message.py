@@ -241,3 +241,23 @@ def test_group_mentions_keep_documented_fields():
     assert user.member_role == "admin"
     assert isinstance(everyone, GroupMentionEveryone)
     assert everyone.member_openid == "2"
+
+
+def test_nested_chat_record_elements_are_flattened():
+    message = QQMessage(
+        id="1",
+        content="",
+        timestamp="2024-01-01T00:00:00+00:00",
+        message_type=102,
+        msg_elements=[
+            {
+                "message_type": 102,
+                "content": "outer",
+                "msg_elements": [{"content": "nested"}],
+            }
+        ],
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert "".join(seg.data["text"] for seg in result["text"]) == "outernested"
