@@ -141,6 +141,15 @@ class MessageAudited(BaseModel):
 
 
 # Interaction Event
+class InteractionMessageScene(BaseModel):
+    ext: list[str] | None = None
+
+
+class AuthorizeData(BaseModel):
+    opt_scene: str | None = None
+    scope: str | None = None
+
+
 class ButtonInteractionContent(BaseModel):
     user_id: str | None = None
     message_id: str | None = None
@@ -149,15 +158,19 @@ class ButtonInteractionContent(BaseModel):
     button_data: str | None = None
     checked: int | None = None
     feedback_opt: str | None = None
+    action: str | None = None
+    message_scene: InteractionMessageScene | None = None
+    authorize_data: AuthorizeData | None = None
 
 
 class ButtonInteractionData(BaseModel):
+    type: int | None = None
     resolved: ButtonInteractionContent
 
 
 class ButtonInteraction(BaseModel):
     id: str
-    type: Literal[11, 12, 13]
+    type: Literal[11, 12, 13, 14, 15, 16, 17, 18, 19]
     version: int
     timestamp: str
     scene: str
@@ -173,12 +186,14 @@ class ButtonInteraction(BaseModel):
 
 __all__ = [
     "Action",
+    "AuthorizeData",
     "Button",
     "ButtonInteraction",
     "ButtonInteractionContent",
     "ButtonInteractionData",
     "InlineKeyboard",
     "InlineKeyboardRow",
+    "InteractionMessageScene",
     "MessageArk",
     "MessageArkKv",
     "MessageArkObj",

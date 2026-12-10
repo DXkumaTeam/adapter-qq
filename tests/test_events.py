@@ -1,0 +1,143 @@
+from nonebot.compat import type_validate_python
+
+from nonebot.adapters.qq import Adapter
+from nonebot.adapters.qq.event import (
+    GroupAddRobotEvent,
+    GroupMemberRemoveEvent,
+    GroupMessageCreateEvent,
+    InteractionCreateEvent,
+    SubscribeMessageStatusEvent,
+)
+from nonebot.adapters.qq.models import Dispatch, GroupInfoReturn
+
+
+def _group_message() -> dict:
+    return {
+        "id": "1",
+        "content": "hi",
+        "timestamp": "2026-08-05T12:51:27+08:00",
+        "author": {
+            "id": "SENDER",
+            "bot": False,
+            "member_openid": "SENDER",
+            "member_role": "member",
+            "member_nickname": "昵称",
+            "avatar": "https://example.com/avatar.png",
+        },
+        "group_id": "GROUP",
+        "group_openid": "GROUP",
+        "union_group_openid": "UNION_GROUP",
+    }
+
+
+def test_group_message_event_keeps_union_openid_and_author_fields():
+    event = type_validate_python(GroupMessageCreateEvent, _group_message())
+
+    assert event.union_group_openid == "UNION_GROUP"
+    assert event.author.member_nickname == "昵称"
+    assert event.author.avatar == "https://example.com/avatar.png"
+
+
+def test_group_robot_event_keeps_union_group_openid():
+    event = type_validate_python(
+        GroupAddRobotEvent,
+        {
+            "timestamp": 1784570534,
+            "group_openid": "GROUP",
+            "op_member_openid": "OPERATOR",
+            "union_group_openid": "UNION_GROUP",
+        },
+    )
+
+    assert event.union_group_openid == "UNION_GROUP"
+
+
+def test_group_member_remove_keeps_user_openid_and_union_group_openid():
+    event = type_validate_python(
+        GroupMemberRemoveEvent,
+        {
+            "timestamp": 1784276759,
+            "group_openid": "GROUP",
+            "member_openid": "MEMBER",
+            "user_openid": "USER",
+            "union_group_openid": "UNION_GROUP",
+        },
+    )
+
+    assert event.user_openid == "USER"
+    assert event.union_group_openid == "UNION_GROUP"
+
+
+def test_group_info_keeps_union_group_openid():
+    info = type_validate_python(
+        GroupInfoReturn,
+        {
+            "group_openid": "GROUP",
+            "group_name": "name",
+            "group_finger_memo": "",
+            "group_class_text": "",
+            "group_tags": [],
+            "group_member_num": 1,
+            "union_group_openid": "UNION_GROUP",
+        },
+    )
+
+    assert info.union_group_openid == "UNION_GROUP"
+
+
+def test_subscribe_message_status_event_is_registered():
+    event = Adapter.payload_to_event(
+        Dispatch(
+            opcode=0,
+            data={
+                "openid": "USER",
+                "result": [
+                    {
+                        "template_id": 1,
+                        "custom_template_id": "tpl",
+                        "op": 1,
+                        "subscribe_id": "sub",
+                        "subscribe_ts": 1,
+                        "update_ts": 2,
+                    }
+                ],
+            },
+            type="SUBSCRIBE_MESSAGE_STATUS",
+            id="SUBSCRIBE_MESSAGE_STATUS:1",
+        )
+    )
+
+    assert isinstance(event, SubscribeMessageStatusEvent)
+    assert event.get_user_id() == "USER"
+    assert event.result[0].subscribe_id == "sub"
+
+
+def test_interaction_event_keeps_new_resolved_fields():
+    event = type_validate_python(
+        InteractionCreateEvent,
+        {
+            "id": "INTERACTION",
+            "type": 16,
+            "version": 1,
+            "timestamp": "2026-07-20T21:53:54+08:00",
+            "scene": "c2c",
+            "chat_type": 2,
+            "user_openid": "USER",
+            "application_id": "APP",
+            "data": {
+                "type": 16,
+                "resolved": {
+                    "action": "ENTER_STORY",
+                    "message_scene": {"ext": ["disable_net_search=1"]},
+                    "authorize_data": {"opt_scene": "dialog", "scope": "c2c_push"},
+                },
+            },
+        },
+    )
+
+    assert event.data.type == 16
+    assert event.data.resolved.action == "ENTER_STORY"
+    assert event.data.resolved.message_scene is not None
+    assert event.data.resolved.message_scene.ext == ["disable_net_search=1"]
+    assert event.data.resolved.authorize_data is not None
+    assert event.data.resolved.authorize_data.scope == "c2c_push"
