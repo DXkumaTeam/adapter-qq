@@ -182,7 +182,8 @@ async def test_send_to_channel_drops_unsupported_stream_field():
     bot, adapter = create_bot(GUILD_MESSAGE_RESPONSE)
 
     await bot.send_to_channel(
-        channel_id="CHANNEL", message=MessageSegment.stream(1, None, 0)
+        channel_id="CHANNEL",
+        message=MessageSegment.stream(1, None, 0) + MessageSegment.text("hi"),
     )
 
     assert "stream" not in adapter.requests[-1].json
@@ -192,7 +193,10 @@ async def test_send_to_channel_drops_unsupported_stream_field():
 async def test_send_to_dms_drops_unsupported_stream_field():
     bot, adapter = create_bot(GUILD_MESSAGE_RESPONSE)
 
-    await bot.send_to_dms(guild_id="GUILD", message=MessageSegment.stream(1, None, 0))
+    await bot.send_to_dms(
+        guild_id="GUILD",
+        message=MessageSegment.stream(1, None, 0) + MessageSegment.text("hi"),
+    )
 
     assert adapter.requests[-1].url.path == "/dms/GUILD/messages"
     assert "stream" not in adapter.requests[-1].json
@@ -963,12 +967,14 @@ async def test_channel_send_ignores_card_and_input_notify_fields():
     )
 
     await bot.send_to_channel(
-        channel_id="CHANNEL", message=MessageSegment.card(_card())
+        channel_id="CHANNEL",
+        message=MessageSegment.card(_card()) + MessageSegment.text("hi"),
     )
     assert "card" not in adapter.requests[-1].json
 
     await bot.send_to_channel(
-        channel_id="CHANNEL", message=MessageSegment.input_notify(InputNotify())
+        channel_id="CHANNEL",
+        message=MessageSegment.input_notify(InputNotify()) + MessageSegment.text("hi"),
     )
     assert "input_notify" not in adapter.requests[-1].json
 
@@ -1069,3 +1075,13 @@ def test_handle_audit_accepts_null_data():
     bot, _ = create_bot()
 
     bot._handle_audit(Response(200, content='{"data": null}'))
+
+
+@pytest.mark.asyncio
+async def test_channel_send_rejects_message_with_only_filtered_fields():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="至少需要一个内容字段"):
+        await bot.send_to_channel(
+            channel_id="CHANNEL", message=MessageSegment.card(_card())
+        )
