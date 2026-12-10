@@ -82,6 +82,30 @@ def test_media_with_markdown_conflict():
         Bot._resolve_message_conflicts(message, is_group=False)
 
 
+def test_media_with_text_conflict():
+    message = MessageSegment.image("https://example.com/a.png") + MessageSegment.text(
+        "caption"
+    )
+    with pytest.raises(MessageSegmentConflict, match="只有 media"):
+        Bot._resolve_message_conflicts(message, is_group=False)
+
+
+def test_media_with_mention_conflict():
+    message = MessageSegment.image(
+        "https://example.com/a.png"
+    ) + MessageSegment.mention_user("123")
+    with pytest.raises(MessageSegmentConflict, match="只有 media"):
+        Bot._resolve_message_conflicts(message, is_group=True)
+
+
+def test_media_with_blank_text_is_allowed():
+    message = MessageSegment.image("https://example.com/a.png") + MessageSegment.text(
+        "  "
+    )
+    result = Bot._resolve_message_conflicts(message, is_group=False)
+    assert result["image"]
+
+
 def test_media_with_ark_conflict():
     message = MessageSegment.image("https://example.com/a.png") + MessageSegment.ark(
         MessageArk(template_id=1)
