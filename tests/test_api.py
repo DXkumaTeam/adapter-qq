@@ -9,6 +9,7 @@ import pytest
 from nonebot.adapters.qq.bot import Bot
 from nonebot.adapters.qq.config import BotInfo
 from nonebot.adapters.qq.event import C2CMsgReceiveEvent, GroupMsgReceiveEvent
+from nonebot.adapters.qq.exception import NetworkError
 from nonebot.adapters.qq.message import MessageSegment
 from nonebot.adapters.qq.models import (
     Channel,
@@ -482,3 +483,74 @@ async def test_media_image_prepare_complete_and_list():
     await bot.delete_media_image(image_id="IMAGE")
     assert adapter.requests[-1].url.path == "/v2/media-images/IMAGE/delete"
     assert adapter.requests[-1].method == "DELETE"
+
+
+@pytest.mark.asyncio
+async def test_small_local_file_uses_direct_upload_with_file_name():
+    bot, adapter = create_bot({"file_info": "INFO"})
+
+    await bot.send_to_c2c(
+        openid="USER", message=MessageSegment.file_image(b"data")
+    )
+
+    request = next(
+        request
+        for request in adapter.requests
+        if request.url.path.endswith("/files")
+    )
+    assert request.url.path == "/v2/users/USER/files"
+    assert request.json["file_name"] == "default"
+    assert request.json["file_type"] == 1
+    assert request.json["file_data"]
+
+
+@pytest.mark.asyncio
+async def test_large_local_file_uses_chunked_upload():
+    bot, adapter = create_bot(
+        {
+            "upload_id": "UPLOAD",
+            "block_size": 5 * 1024 * 1024 + 1,
+            "parts": [{"index": 0, "presigned_url": "https://upload/part"}],
+            "upload_config": {
+                "concurrency": 1,
+                "retry_timeout": 5,
+                "retry_delay": 1,
+            },
+        }
+    )
+    data = b"x" * (5 * 1024 * 1024 + 1)
+
+    await bot.send_to_c2c(openid="USER", message=MessageSegment.file_image(data))
+
+    paths = [request.url.path for request in adapter.requests]
+    assert paths[1].endswith("/v2/users/USER/upload_prepare")
+    file_request = next(
+        request
+        for request in adapter.requests
+        if request.url.path.endswith("/files")
+    )
+    assert file_request.json["file_name"] == "default"
+    assert file_request.json["upload_id"] == "UPLOAD"
+
+
+@pytest.mark.asyncio
+async def test_access_token_business_error_is_reported():
+    class AuthErrorAdapter(CapturingAdapter):
+        async def request(self, request: Request) -> Response:
+            self.requests.append(request)
+            return Response(
+                200, content=json.dumps({"code": 100007, "message": "appid invalid"})
+            )
+
+    adapter = AuthErrorAdapter()
+    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
+    bot = Bot(adapter, "BOT", bot_info)  # type: ignore[arg-type]
+
+    with pytest.raises(NetworkError, match="100007"):
+        await bot.get_access_token()
+
+
+def test_201_is_treated_as_success():
+    bot, _ = create_bot()
+
+    assert bot._handle_response(Response(201, content='{"id": "x"}')) == {"id": "x"}
