@@ -8,10 +8,13 @@ from nonebot.adapters.qq.models import (
     InlineKeyboardRow,
     MessageArk,
     MessageArkKv,
+    MessageEmbed,
     MessageKeyboard,
     Modal,
+    Permission,
     PostC2CMessagesReturn,
     PostGroupMessagesReturn,
+    RenderData,
 )
 
 
@@ -26,7 +29,9 @@ def test_keyboard_button_modal_serialization():
                             group_id="group-id",
                             action=Action(
                                 type=1,
+                                permission=Permission(type=2),
                                 data="callback",
+                                unsupport_tips="兼容文本",
                                 modal=Modal(
                                     content="确认执行",
                                     confirm_text="确认",
@@ -50,7 +55,9 @@ def test_keyboard_button_modal_serialization():
                             "group_id": "group-id",
                             "action": {
                                 "type": 1,
+                                "permission": {"type": 2},
                                 "data": "callback",
+                                "unsupport_tips": "兼容文本",
                                 "modal": {
                                     "content": "确认执行",
                                     "confirm_text": "确认",
@@ -95,23 +102,54 @@ def test_ark_kv_requires_value_or_obj():
 
 
 def test_button_label_and_modal_limits():
-    from nonebot.adapters.qq.models import Modal, RenderData
-
     with pytest.raises(ValueError, match="10"):
-        RenderData(label="一" * 11)
+        RenderData(label="一" * 11, visited_label="v")
+    with pytest.raises(ValueError, match="10"):
+        RenderData(label="v", visited_label="一" * 11)
     with pytest.raises(ValueError, match="40"):
         Modal(content="一" * 41)
     with pytest.raises(ValueError, match="4"):
         Modal(confirm_text="一二三四五")
 
 
+def test_button_requires_documented_fields():
+    with pytest.raises(ValueError, match=r"(?i)required"):
+        RenderData(label="a")  # type: ignore[call-arg]
+    with pytest.raises(ValueError, match=r"(?i)required"):
+        Action(type=0, permission=Permission(type=0))  # type: ignore[call-arg]
+    with pytest.raises(ValueError, match=r"(?i)required"):
+        Action(type=0, unsupport_tips="兼容文本")  # type: ignore[call-arg]
+    with pytest.raises(ValueError, match="0-3"):
+        Permission(type=4)
+    with pytest.raises(ValueError, match="0/1/2"):
+        Action(type=3, permission=Permission(type=0), unsupport_tips="x")
+
+
+def test_modal_content_must_not_contain_url():
+    with pytest.raises(ValueError, match="URL"):
+        Modal(content="详见 https://example.com")
+    assert Modal(content="确认执行").content == "确认执行"
+
+
+def test_embed_prompt_is_optional():
+    assert MessageEmbed().prompt is None
+
+
 def test_action_data_required_for_callback_and_command():
-    from nonebot.adapters.qq.models import Action
-
     with pytest.raises(ValueError, match="必填"):
-        Action(type=1)
+        Action(type=1, permission=Permission(type=2), unsupport_tips="x")
     with pytest.raises(ValueError, match="必填"):
-        Action(type=2)
+        Action(type=2, permission=Permission(type=2), unsupport_tips="x")
 
-    assert Action(type=0).data is None
-    assert Action(type=1, data="callback").data == "callback"
+    assert (
+        Action(type=0, permission=Permission(type=2), unsupport_tips="x").data is None
+    )
+    assert (
+        Action(
+            type=1,
+            permission=Permission(type=2),
+            data="callback",
+            unsupport_tips="x",
+        ).data
+        == "callback"
+    )

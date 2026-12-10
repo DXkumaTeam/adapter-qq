@@ -399,6 +399,13 @@ class JoinApprovalStrategy(BaseModel):
     updated_at: str | None = None
     remark: str | None = None
 
+    @field_validator("remark")
+    @classmethod
+    def check_remark(cls, v: str | None):
+        if v is not None and len(v) > 255:
+            raise ValueError("remark 最多 255 个字符")
+        return v
+
 
 class JoinApprovalStrategyListReturn(BaseModel):
     strategies: list[JoinApprovalStrategy]

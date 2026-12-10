@@ -10,6 +10,7 @@ import pytest
 from nonebot.adapters.qq.bot import MD5_10M_BYTES, Bot
 from nonebot.adapters.qq.config import BotInfo
 from nonebot.adapters.qq.event import (
+    C2CMessageCreateEvent,
     C2CMsgReceiveEvent,
     ForumThreadCreateEvent,
     GroupMsgReceiveEvent,
@@ -104,6 +105,7 @@ async def test_post_channels_uses_speak_permission_field():
         name="channel",
         type=0,
         sub_type=0,
+        position=1,
         speak_permission=1,
     )
 
@@ -111,6 +113,7 @@ async def test_post_channels_uses_speak_permission_field():
         "name": "channel",
         "type": 0,
         "sub_type": 0,
+        "position": 1,
         "speak_permission": 1,
     }
     assert "speaking_permission" not in adapter.requests[-1].json
@@ -120,10 +123,20 @@ async def test_post_channels_uses_speak_permission_field():
 async def test_patch_channel_uses_speak_permission_field():
     bot, adapter = create_bot(CHANNEL_RESPONSE)
 
-    await bot.patch_channel(channel_id="CHANNEL", speak_permission=2)
+    await bot.patch_channel(channel_id="CHANNEL", speak_permission=2, parent_id="1")
 
-    assert adapter.requests[-1].json == {"speak_permission": 2}
+    assert adapter.requests[-1].json == {"speak_permission": 2, "parent_id": "1"}
     assert "speaking_permission" not in adapter.requests[-1].json
+
+
+@pytest.mark.asyncio
+async def test_post_channels_requires_position():
+    bot, _ = create_bot(CHANNEL_RESPONSE)
+
+    with pytest.raises(TypeError):
+        await bot.post_channels(  # type: ignore[call-arg]
+            guild_id="GUILD", name="channel", type=0, sub_type=0
+        )
 
 
 def test_channel_parses_string_permissions():
@@ -166,6 +179,25 @@ async def test_send_replies_to_c2c_msg_receive_event():
     assert request.url.path == "/v2/users/USER/messages"
     assert request.json["content"] == "hi"
     assert request.json["event_id"] == "EVENT"
+
+
+@pytest.mark.asyncio
+async def test_send_replies_to_c2c_message_event_with_user_openid():
+    bot, adapter = create_bot()
+    event = type_validate_python(
+        C2CMessageCreateEvent,
+        {
+            "id": "MESSAGE",
+            "content": "hi",
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "author": {"id": "AUTHOR_ID", "user_openid": "USER_OPENID"},
+        },
+    )
+
+    await bot.send(event, "hi")
+
+    assert adapter.requests[-1].url.path == "/v2/users/USER_OPENID/messages"
+    assert adapter.requests[-1].json["msg_id"] == "MESSAGE"
 
 
 @pytest.mark.asyncio
@@ -1118,9 +1150,20 @@ def test_menu_limits_items_and_sub_items():
         MenuItem(type="menu", sub_menu_items=[])
 
 
-def test_menu_link_must_be_https():
-    with pytest.raises(ValueError, match="https"):
-        MenuItem(type="link", link="http://example.com")
+def test_menu_link_must_be_http_or_https():
+    with pytest.raises(ValueError, match="http/https"):
+        MenuItem(type="link", link="ftp://example.com")
+    assert MenuItem(type="link", link="http://example.com").link == (
+        "http://example.com"
+    )
+
+
+@pytest.mark.asyncio
+async def test_strategy_remark_limit():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="255"):
+        await bot.post_join_approval_strategy(group_openids=["G"], remark="一" * 256)
 
 
 def test_panel_limits_request_items():
