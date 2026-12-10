@@ -144,6 +144,7 @@ DEFAULT_FILENAME = "default"
 
 # 文档规定 file_data 二进制直传上限为 5 MB，超过后走分片上传
 FILE_UPLOAD_DIRECT_LIMIT = 5 * 1024 * 1024
+MD5_10M_BYTES = 10002432
 
 # markdown 段可以直接合并这些结构化标签段的字符串表示：它们不需要转义，且
 # 消息本身已经显式带了 markdown 段，不存在"隐式转 markdown"的问题。
@@ -2411,7 +2412,7 @@ class Bot(BaseBot):
             file_size=len(file_data),
             md5=hashlib.md5(file_data).hexdigest(),
             sha1=hashlib.sha1(file_data).hexdigest(),
-            md5_10m=hashlib.md5(file_data[: 10 * 1024 * 1024]).hexdigest(),
+            md5_10m=hashlib.md5(file_data[:MD5_10M_BYTES]).hexdigest(),
         )
         semaphore = asyncio.Semaphore(prepare.upload_config.concurrency)
         tasks = [
@@ -2831,7 +2832,7 @@ class Bot(BaseBot):
             file_size=len(file_data),
             md5=hashlib.md5(file_data).hexdigest(),
             sha1=hashlib.sha1(file_data).hexdigest(),
-            md5_10m=hashlib.md5(file_data[: 10 * 1024 * 1024]).hexdigest(),
+            md5_10m=hashlib.md5(file_data[:MD5_10M_BYTES]).hexdigest(),
         )
         semaphore = asyncio.Semaphore(prepare.upload_config.concurrency)
         tasks = [
