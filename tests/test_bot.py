@@ -274,7 +274,10 @@ def test_markdown_with_mention_user_is_merged():
     result = Bot._resolve_message_conflicts(message, is_group=True)
 
     assert [(seg.type, seg.data) for seg in result] == [
-        ("markdown", {"markdown": MessageMarkdown(content="<@123>world")})
+        (
+            "markdown",
+            {"markdown": MessageMarkdown(content='<qqbot-at-user id="123" />world')},
+        )
     ]
 
 
@@ -288,7 +291,9 @@ def test_markdown_with_mention_everyone_and_emoji_is_merged():
 
     assert len(result) == 1
     assert result[0].type == "markdown"
-    assert result[0].data["markdown"].content == "before @everyone<emoji:1>"
+    assert result[0].data["markdown"].content == (
+        "before <qqbot-at-everyone /><emoji:1>"
+    )
 
 
 def test_multiple_pure_markdown_segments_are_merged():
@@ -309,7 +314,7 @@ def test_markdown_mention_markdown_preserves_original_order():
     result = Bot._resolve_message_conflicts(message, is_group=False)
 
     assert len(result) == 1
-    assert result[0].data["markdown"].content == "a<@1>b"
+    assert result[0].data["markdown"].content == 'a<qqbot-at-user id="1" />b'
 
 
 def test_merge_preserves_unrelated_segments():
@@ -321,4 +326,4 @@ def test_merge_preserves_unrelated_segments():
     result = Bot._resolve_message_conflicts(message, is_group=True)
 
     assert [seg.type for seg in result] == ["markdown", "keyboard"]
-    assert result[0].data["markdown"].content == "hi<@1>"
+    assert result[0].data["markdown"].content == 'hi<qqbot-at-user id="1" />'

@@ -21,20 +21,24 @@ def test_construct_recognizes_new_mention_everyone_tag():
     ]
 
 
-def test_construct_no_longer_recognizes_legacy_at_all_tag():
-    # 旧版 <@all>/<@id> 标签格式已经不再下发（维护者确认），不再做兜底识别，
-    # 原样保留成文本
-    message = Message("<@all>hi")
+def test_construct_still_recognizes_legacy_at_tags():
+    # 旧版协议文档标注“即将弃用”，发送侧已切换新格式，但接收侧保留兜底识别
+    message = Message("<@all>hi <@123>")
 
-    assert [(seg.type, seg.data) for seg in message] == [("text", {"text": "<@all>hi"})]
+    assert [(seg.type, seg.data) for seg in message] == [
+        ("mention_everyone", {}),
+        ("text", {"text": "hi "}),
+        ("mention_user", {"user_id": "123"}),
+    ]
 
 
-def test_construct_no_longer_strips_literal_at_everyone():
-    # 旧版字面量 "@everyone" 兜底清理逻辑已移除，原样保留成文本
+def test_construct_still_recognizes_literal_at_everyone():
     message = Message("hi @everyone bye")
 
     assert [(seg.type, seg.data) for seg in message] == [
-        ("text", {"text": "hi @everyone bye"})
+        ("text", {"text": "hi "}),
+        ("mention_everyone", {}),
+        ("text", {"text": " bye"}),
     ]
 
 

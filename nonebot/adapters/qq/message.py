@@ -578,14 +578,24 @@ class Message(BaseMessage[MessageSegment]):
     def _construct(msg: str) -> Iterable[MessageSegment]:
         text_begin = 0
         for embed in re.finditer(
-            r"\<(?P<type>(?:#|emoji:))!?(?P<id>\w+?)\>|\<(?P<at_user>qqbot-at-user) id=\"(?P<at_user_id>\w+)\"\s/\>|\<(?P<everyone>qqbot-at-everyone)\s/\>|\<faceType=(?P<faceType>\d+),faceId=\"(?P<faceId>\d+)\",ext=\"[\w\=]+\"\>",  # noqa: E501
+            r"\<(?P<type>(?:@|#|emoji:))!?(?P<id>\w+?)\>"
+            r"|\<(?P<at_user>qqbot-at-user) id=\"(?P<at_user_id>\w+)\"\s/\>"
+            r"|\<(?P<everyone>qqbot-at-everyone)\s/\>"
+            r"|(?P<literal_everyone>@everyone)\b"
+            r"|\<faceType=(?P<faceType>\d+),faceId=\"(?P<faceId>\d+)\",ext=\"[\w\=]+\"\>",
             msg,
         ):
             content = msg[text_begin : embed.pos + embed.start()]
             if content:
                 yield Text("text", {"text": unescape(content)})
             text_begin = embed.pos + embed.end()
-            if embed.group("type") == "#":
+            if embed.group("type") == "@":
+                # 旧版协议，文档标注即将弃用，保留兜底识别
+                if embed.group("id") == "all":
+                    yield MessageSegment.mention_everyone()
+                else:
+                    yield MentionUser("mention_user", {"user_id": embed.group("id")})
+            elif embed.group("type") == "#":
                 yield MentionChannel(
                     "mention_channel", {"channel_id": embed.group("id")}
                 )
@@ -595,7 +605,9 @@ class Message(BaseMessage[MessageSegment]):
                 yield MentionUser(
                     "mention_user", {"user_id": embed.group("at_user_id")}
                 )
-            elif embed.group("everyone") == "qqbot-at-everyone":
+            elif embed.group("everyone") == "qqbot-at-everyone" or embed.group(
+                "literal_everyone"
+            ):
                 yield MessageSegment.mention_everyone()
             elif embed.group("faceType") and embed.group("faceId") != "0":
                 yield Emoji("emoji", {"id": embed["faceId"]})
