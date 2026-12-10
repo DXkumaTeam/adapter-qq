@@ -187,3 +187,19 @@ async def test_dms_send_rejects_file_segment():
         await bot.send_to_dms(
             guild_id="GUILD", message=MessageSegment.file("https://e/a.bin")
         )
+
+
+@pytest.mark.asyncio
+async def test_c2c_rejects_empty_message():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="不能为空"):
+        await bot.send_to_c2c(openid="USER", message="  ")
+
+
+@pytest.mark.asyncio
+async def test_group_rejects_empty_message():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="不能为空"):
+        await bot.send_to_group(group_openid="GROUP", message="")
