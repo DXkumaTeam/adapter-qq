@@ -703,54 +703,6 @@ SEGMENT_TYPE_MAP: dict[str, type[MessageSegment]] = {
 }
 
 
-class _ActionButtonData(TypedDict):
-    action_button: MessageActionButton
-
-
-@dataclass
-class ActionButton(MessageSegment):
-    """当前文档已不再列为发送字段，保留兼容。"""
-
-    if TYPE_CHECKING:
-        data: _ActionButtonData
-
-    @override
-    def __str__(self) -> str:
-        return f"<action_button:{self.data['action_button']!r}>"
-
-
-class _PromptKeyboardData(TypedDict):
-    prompt_keyboard: MessagePromptKeyboard
-
-
-@dataclass
-class PromptKeyboard(MessageSegment):
-    """当前文档已不再列为发送字段，保留兼容。"""
-
-    if TYPE_CHECKING:
-        data: _PromptKeyboardData
-
-    @override
-    def __str__(self) -> str:
-        return f"<prompt_keyboard:{self.data['prompt_keyboard']!r}>"
-
-
-class _StreamData(TypedDict):
-    stream: MessageStream
-
-
-@dataclass
-class Stream(MessageSegment):
-    """普通 messages 接口不再列出该字段；`send_to_c2c` 改走流式消息接口。"""
-
-    if TYPE_CHECKING:
-        data: _StreamData
-
-    @override
-    def __str__(self) -> str:
-        return f"<stream:{self.data['stream']!r}>"
-
-
 class Message(BaseMessage[MessageSegment]):
     @classmethod
     @override
@@ -880,11 +832,9 @@ class Message(BaseMessage[MessageSegment]):
         #         "message": message.msg_elements[0]
         #     }))
         if (
-            isinstance(message, QQMessage)
-            and message.parallel_message
-            and message.message_type == 101
-        ):
-            for index, node in enumerate(message.parallel_message.msg_nodes):
+            parallel_message := getattr(message, "parallel_message", None)
+        ) and message.message_type == 101:
+            for index, node in enumerate(parallel_message.msg_nodes):
                 if index and node.content:
                     msg.append(Text("text", {"text": "\n"}))
                 cls._extend_qq_content(
@@ -964,7 +914,6 @@ class Message(BaseMessage[MessageSegment]):
                 "mention_user",
                 "mention_everyone",
                 "mention_channel",
-                "ark_data",
             )
         )
 

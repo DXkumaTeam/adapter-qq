@@ -108,6 +108,7 @@ class QQReplyMessage(BaseModel):
     author: _ReplyAuthor | None = None
     ark_data: ArkData | None = None
     msg_elements: list["QQReplyMessage"] | None = None
+    parallel_message: "ParallelMessage | None" = None
 
 
 class MsgNode(BaseModel):

@@ -7,6 +7,7 @@ from nonebot.adapters.qq.models import (
     GroupMentionEveryone,
     GroupMentionUser,
     QQMessage,
+    QQReplyMessage,
 )
 
 
@@ -341,7 +342,7 @@ def test_nested_chat_record_elements_are_flattened():
     assert "".join(seg.data["text"] for seg in result["text"]) == "outernested"
 
 
-def test_ark_data_is_included_in_extracted_content():
+def test_ark_data_is_not_plain_content():
     message = Message.from_qq_message(
         QQMessage(
             id="1",
@@ -352,4 +353,31 @@ def test_ark_data_is_included_in_extracted_content():
         )
     )
 
-    assert message.extract_content() == "<ark_data:小程序>"
+    assert message.extract_content() == ""
+
+
+def test_segment_factories_return_mapped_classes():
+    from nonebot.adapters.qq import message as message_module
+    from nonebot.adapters.qq.message import MessageSegment
+
+    assert message_module.SEGMENT_TYPE_MAP["stream"] is message_module.Stream
+    assert message_module.SEGMENT_TYPE_MAP["prompt_keyboard"] is (
+        message_module.PromptKeyboard
+    )
+    assert message_module.SEGMENT_TYPE_MAP["action_button"] is (
+        message_module.ActionButton
+    )
+
+    stream = MessageSegment.stream(1, index=0)
+    assert type(stream) is message_module.Stream
+
+
+def test_reply_parallel_message_is_expanded():
+    reply = QQReplyMessage(
+        message_type=101,
+        parallel_message={"msg_nodes": [{"content": "first"}, {"content": "second"}]},
+    )
+
+    result = Message.from_qq_message(reply)
+
+    assert result.extract_plain_text() == "first\nsecond"
