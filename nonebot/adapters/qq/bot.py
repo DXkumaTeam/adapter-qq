@@ -77,6 +77,9 @@ from .models import (
     Media,
     Member,
     MemberBlacklistOpReturn,
+    Menu,
+    MenuReturn,
+    MenuVersionReturn,
     MessageActionButton,
     MessageArk,
     MessageEmbed,
@@ -86,6 +89,10 @@ from .models import (
     MessageReference,
     MessageSetting,
     MessageStream,
+    Panel,
+    PanelListReturn,
+    PanelRecord,
+    PanelReturn,
     PatchGuildRoleReturn,
     PinsMessage,
     PostC2CFilesPrepareReturn,
@@ -1022,6 +1029,112 @@ class Bot(BaseBot):
             params=exclude_none({"before": before, "after": after, "limit": limit}),
         )
         return type_validate_python(list[Guild], await self._request(request))
+
+    # Menu API
+    @API
+    async def get_menu(self) -> MenuReturn:
+        request = Request(
+            "GET",
+            self.adapter.get_api_base().joinpath("v2", "menu"),
+        )
+        return type_validate_python(MenuReturn, await self._request(request))
+
+    @API
+    async def put_menu(self, *, menu: Menu) -> MenuVersionReturn:
+        request = Request(
+            "PUT",
+            self.adapter.get_api_base().joinpath("v2", "menu"),
+            json={"menu": menu.dict(exclude_none=True)},
+        )
+        return type_validate_python(MenuVersionReturn, await self._request(request))
+
+    # Panel API
+    @API
+    async def get_panels(
+        self,
+        *,
+        scope: Literal["c2c", "group", "channel", "dm"],
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> PanelListReturn:
+        request = Request(
+            "GET",
+            self.adapter.get_api_base().joinpath("v2", "panels"),
+            params=exclude_none({"scope": scope, "cursor": cursor, "limit": limit}),
+        )
+        return type_validate_python(PanelListReturn, await self._request(request))
+
+    @API
+    async def post_panel(
+        self,
+        *,
+        scope: Literal["c2c", "group", "channel", "dm"],
+        panel: Panel,
+        target_type: Literal["all", "specific"] | None = None,
+        user_openids: list[str] | None = None,
+        group_openids: list[str] | None = None,
+    ) -> PanelReturn:
+        request = Request(
+            "POST",
+            self.adapter.get_api_base().joinpath("v2", "panels"),
+            json=exclude_none(
+                {
+                    "scope": scope,
+                    "target_type": target_type,
+                    "user_openids": user_openids,
+                    "group_openids": group_openids,
+                    "panel": panel.dict(exclude_none=True),
+                }
+            ),
+        )
+        return type_validate_python(PanelReturn, await self._request(request))
+
+    @API
+    async def get_panel(self, *, panel_id: str) -> PanelRecord:
+        request = Request(
+            "GET",
+            self.adapter.get_api_base().joinpath("v2", "panels", panel_id),
+        )
+        return type_validate_python(PanelRecord, await self._request(request))
+
+    @API
+    async def put_panel(self, *, panel_id: str, panel: Panel) -> MenuVersionReturn:
+        request = Request(
+            "PUT",
+            self.adapter.get_api_base().joinpath("v2", "panels", panel_id),
+            json={"panel": panel.dict(exclude_none=True)},
+        )
+        return type_validate_python(MenuVersionReturn, await self._request(request))
+
+    @API
+    async def delete_panel(self, *, panel_id: str) -> None:
+        request = Request(
+            "DELETE",
+            self.adapter.get_api_base().joinpath("v2", "panels", panel_id),
+        )
+        return await self._request(request)
+
+    @API
+    async def put_panel_target(
+        self,
+        *,
+        panel_id: str,
+        op: Literal["add", "del"],
+        user_openids: list[str] | None = None,
+        group_openids: list[str] | None = None,
+    ) -> None:
+        request = Request(
+            "PUT",
+            self.adapter.get_api_base().joinpath("v2", "panels", panel_id, "target"),
+            json=exclude_none(
+                {
+                    "op": op,
+                    "user_openids": user_openids,
+                    "group_openids": group_openids,
+                }
+            ),
+        )
+        return await self._request(request)
 
     # Guild API
     @API

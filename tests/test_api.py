@@ -7,7 +7,7 @@ import pytest
 
 from nonebot.adapters.qq.bot import Bot
 from nonebot.adapters.qq.config import BotInfo
-from nonebot.adapters.qq.models import Channel
+from nonebot.adapters.qq.models import Channel, Menu, MenuItem, Panel, PanelItem
 
 
 class CapturingAdapter:
@@ -99,3 +99,73 @@ def test_channel_parses_string_permissions():
     )
 
     assert channel.permissions == "0"
+
+
+@pytest.mark.asyncio
+async def test_menu_get_and_put():
+    bot, adapter = create_bot({"version": 1, "menu": {"items": []}})
+
+    menu = await bot.get_menu()
+    assert adapter.requests[-1].url.path == "/v2/menu"
+    assert menu.version == 1
+
+    await bot.put_menu(menu=Menu(items=[MenuItem(type="send_message", name="hi")]))
+    assert adapter.requests[-1].method == "PUT"
+    assert adapter.requests[-1].json == {
+        "menu": {"items": [{"type": "send_message", "name": "hi"}]}
+    }
+
+
+@pytest.mark.asyncio
+async def test_panel_crud():
+    bot, adapter = create_bot({"panel_id": "PANEL"})
+
+    result = await bot.post_panel(
+        scope="c2c",
+        panel=Panel(items=[PanelItem(type="command", name="hi")]),
+    )
+    assert adapter.requests[-1].url.path == "/v2/panels"
+    assert adapter.requests[-1].json["scope"] == "c2c"
+    assert result.panel_id == "PANEL"
+
+    await bot.put_panel(panel_id="PANEL", panel=Panel(remark="remark"))
+    assert adapter.requests[-1].url.path == "/v2/panels/PANEL"
+    assert adapter.requests[-1].json == {"panel": {"remark": "remark"}}
+
+    await bot.put_panel_target(panel_id="PANEL", op="add", user_openids=["USER"])
+    assert adapter.requests[-1].url.path == "/v2/panels/PANEL/target"
+    assert adapter.requests[-1].json == {"op": "add", "user_openids": ["USER"]}
+
+    await bot.delete_panel(panel_id="PANEL")
+    assert adapter.requests[-1].method == "DELETE"
+
+
+@pytest.mark.asyncio
+async def test_get_panels_and_panel_detail():
+    bot, adapter = create_bot(
+        {
+            "records": [
+                {
+                    "panel_id": "PANEL",
+                    "scope": "c2c",
+                    "panel": {"items": []},
+                }
+            ],
+            "next_cursor": "",
+            "is_end": True,
+        }
+    )
+
+    result = await bot.get_panels(scope="c2c", limit=10)
+    assert adapter.requests[-1].url.path == "/v2/panels"
+    assert adapter.requests[-1].url.query["scope"] == "c2c"
+    assert result.records[0].panel_id == "PANEL"
+
+    adapter.response_content = {
+        "panel_id": "PANEL",
+        "scope": "c2c",
+        "panel": {"items": []},
+    }
+    detail = await bot.get_panel(panel_id="PANEL")
+    assert adapter.requests[-1].url.path == "/v2/panels/PANEL"
+    assert detail.panel_id == "PANEL"
