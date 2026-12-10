@@ -973,6 +973,7 @@ class Bot(BaseBot):
         message = self._prepare_message(message)
         self._check_guild_media(message)
         kwargs = self._extract_send_message(message=message, escape_text=True)
+        # 频道的发送字段表未列 keyboard，这里保留透传兼容
         for key in _UNSUPPORTED_SEGMENTS_BY_TARGET["guild"]:
             kwargs.pop(key, None)
         if not (
@@ -2501,6 +2502,7 @@ class Bot(BaseBot):
         self,
         *,
         openid: str,
+        # 文档只列 0/2/6/7/8；1/3/4 为历史兼容（3 仍用于 ark）
         msg_type: Literal[0, 1, 2, 3, 4, 6, 7, 8],
         content: str | None = None,
         markdown: MessageMarkdown | None = None,
