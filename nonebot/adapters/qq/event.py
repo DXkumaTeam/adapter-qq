@@ -252,6 +252,8 @@ class ChannelDeleteEvent(ChannelEvent):
 class GuildMemberEvent(NoticeEvent, Member):
     guild_id: str
     op_user_id: str
+    # 事件体没有 channel_id；载荷若带了就记下来，便于 send() 被动回复
+    channel_id: str | None = None
 
     @override
     def get_user_id(self) -> str:

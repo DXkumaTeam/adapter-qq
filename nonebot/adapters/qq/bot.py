@@ -36,6 +36,7 @@ from .event import (
     GroupMemberAddEvent,
     GroupMessageCreateEvent,
     GroupMsgReceiveEvent,
+    GuildMemberEvent,
     GuildMessageEvent,
     InteractionCreateEvent,
     MessageReactionEvent,
@@ -1167,6 +1168,19 @@ class Bot(BaseBot):
                 group_openid=event.group_openid,
                 message=message,
                 event_id=event.event_id,
+            )
+        elif isinstance(event, GuildMemberEvent):
+            # 文档允许 GUILD_MEMBER_ADD/UPDATE/REMOVE 用 event_id 被动回复，但
+            # 事件体没有 channel_id：载荷带了才能自动路由，否则提示手动指定。
+            if event.channel_id:
+                return await self.send_to_channel(
+                    channel_id=event.channel_id,
+                    message=message,
+                    event_id=event.event_id,
+                )
+            raise RuntimeError(
+                "GUILD_MEMBER_* 事件没有 channel_id，请使用 "
+                "send_to_channel(channel_id=..., event_id=event.event_id) 回复"
             )
 
         raise RuntimeError("Event cannot be replied to!")

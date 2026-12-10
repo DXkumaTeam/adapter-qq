@@ -13,6 +13,7 @@ from nonebot.adapters.qq.event import (
     C2CMsgReceiveEvent,
     ForumThreadCreateEvent,
     GroupMsgReceiveEvent,
+    GuildMemberAddEvent,
     MessageReactionAddEvent,
 )
 from nonebot.adapters.qq.exception import (
@@ -787,6 +788,48 @@ async def test_send_replies_to_message_reaction_event():
     request = adapter.requests[-1]
     assert request.url.path == "/channels/CHANNEL/messages"
     assert request.json["event_id"] == "EVENT"
+
+
+@pytest.mark.asyncio
+async def test_send_replies_to_guild_member_event_with_channel():
+    bot, adapter = create_bot(GUILD_MESSAGE_RESPONSE)
+    event = type_validate_python(
+        GuildMemberAddEvent,
+        {
+            "event_id": "EVENT",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "guild_id": "GUILD",
+            "channel_id": "CHANNEL",
+            "op_user_id": "OPERATOR",
+            "joined_at": datetime.now(timezone.utc).isoformat(),
+            "user": {"id": "USER", "username": "user"},
+        },
+    )
+
+    await bot.send(event=event, message="hi")
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/channels/CHANNEL/messages"
+    assert request.json["event_id"] == "EVENT"
+
+
+@pytest.mark.asyncio
+async def test_send_guild_member_event_without_channel_hints_manual_route():
+    bot, _ = create_bot(GUILD_MESSAGE_RESPONSE)
+    event = type_validate_python(
+        GuildMemberAddEvent,
+        {
+            "event_id": "EVENT",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "guild_id": "GUILD",
+            "op_user_id": "OPERATOR",
+            "joined_at": datetime.now(timezone.utc).isoformat(),
+            "user": {"id": "USER", "username": "user"},
+        },
+    )
+
+    with pytest.raises(RuntimeError, match="send_to_channel"):
+        await bot.send(event=event, message="hi")
 
 
 @pytest.mark.asyncio
