@@ -690,7 +690,11 @@ class Message(BaseMessage[MessageSegment]):
         #         ),
         #         "message": message.msg_elements[0]
         #     }))
-        if isinstance(message, QQMessage) and message.parallel_message:
+        if (
+            isinstance(message, QQMessage)
+            and message.parallel_message
+            and message.message_type == 101
+        ):
             for index, node in enumerate(message.parallel_message.msg_nodes):
                 if index and node.content:
                     msg.append(Text("text", {"text": "\n"}))
@@ -705,6 +709,7 @@ class Message(BaseMessage[MessageSegment]):
         if (
             isinstance(message, QQMessage)
             and message.msg_elements
+            and message.message_type == 102
             and not message.parallel_message
         ):
             for element in message.msg_elements:

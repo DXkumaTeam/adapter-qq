@@ -168,6 +168,7 @@ def test_parallel_message_nodes_are_flattened():
         id="1",
         content="",
         timestamp="2024-01-01T00:00:00+00:00",
+        message_type=101,
         parallel_message={
             "msg_nodes": [
                 {"message_type": 0, "content": "a"},
@@ -193,6 +194,7 @@ def test_chat_record_elements_are_flattened():
         id="1",
         content="聊天记录",
         timestamp="2024-01-01T00:00:00+00:00",
+        message_type=102,
         msg_elements=[
             {"content": "first"},
             {
