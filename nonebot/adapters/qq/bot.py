@@ -726,6 +726,9 @@ class Bot(BaseBot):
 
         文档 text-chain 规定群聊 @用户仅 markdown 消息支持；卡片/ark/embed 自带
         内容、媒体消息有独立 msg_type，均保持原样。
+
+        text-chain 另称 emoji 与跳转子频道标签“仅频道可用”，群聊文本仍会原样
+        转出 `<emoji:id>`/`<#id>`；客户端若不支持会按字面显示，不做静默丢弃。
         """
         if not (
             message["mention_user"]
@@ -1095,6 +1098,7 @@ class Bot(BaseBot):
                 input_state=1 if stream.state in (1, 11) else 10,
                 content_type="markdown" if markdown is not None else "text",
                 stream_msg_id=stream.id,
+                reset=stream.reset,
                 event_id=event_id,
                 msg_id=msg_id,
                 msg_seq=msg_seq,
@@ -2570,6 +2574,8 @@ class Bot(BaseBot):
         msg_seq: int | None = None,
         timestamp: int | datetime | None = None,
     ) -> PostC2CMessagesReturn:
+        # stream/prompt_keyboard/action_button/image/timestamp 未列入当前文档
+        # 字段表，按接口实测保留
         # tmp fix. content must not be none if sending media
         # if media is not None and not content:
         #    content = " "
@@ -2976,6 +2982,7 @@ class Bot(BaseBot):
         content_type: Literal["text", "markdown"] = "markdown",
         input_mode: Literal["append", "replace"] = "append",
         stream_msg_id: str | None = None,
+        reset: bool | None = None,
         event_id: str | None = None,
         msg_id: str | None = None,
         msg_seq: int | None = None,
@@ -2999,6 +3006,7 @@ class Bot(BaseBot):
                     "stream_msg_id": stream_msg_id,
                     "msg_seq": msg_seq,
                     "is_wakeup": is_wakeup,
+                    "reset": reset,
                 }
             ),
         )
@@ -3025,7 +3033,7 @@ class Bot(BaseBot):
         self,
         *,
         group_openid: str,
-        # 文档只列 0/2/3/7/8；1/4 为历史兼容
+        # 文档只列 0/2/6/7/8；1/3/4 为历史兼容（3 仍用于 ark）
         msg_type: Literal[0, 1, 2, 3, 4, 7, 8],
         content: str | None = None,
         markdown: MessageMarkdown | None = None,
@@ -3041,6 +3049,7 @@ class Bot(BaseBot):
         msg_seq: int | None = None,
         timestamp: int | datetime | None = None,
     ) -> PostGroupMessagesReturn:
+        # image/timestamp 未列入当前文档字段表，按接口实测保留
         # tmp fix. content must not be none if sending media
         # if media is not None and not content:
         #    content = " "
