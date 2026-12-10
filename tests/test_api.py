@@ -9,7 +9,7 @@ import pytest
 from nonebot.adapters.qq.bot import Bot
 from nonebot.adapters.qq.config import BotInfo
 from nonebot.adapters.qq.event import C2CMsgReceiveEvent, GroupMsgReceiveEvent
-from nonebot.adapters.qq.exception import NetworkError
+from nonebot.adapters.qq.exception import ActionFailed, NetworkError
 from nonebot.adapters.qq.message import MessageSegment
 from nonebot.adapters.qq.models import (
     Channel,
@@ -628,3 +628,28 @@ async def test_patch_guild_mute_multi_member_parses_user_ids():
     assert request.url.path == "/guilds/GUILD/mute"
     assert request.json["mute_seconds"] == "60"
     assert result.user_ids == ["1", "2"]
+
+
+def test_action_failed_reads_err_code_field():
+    error = ActionFailed(
+        Response(200, content=json.dumps({"err_code": 40093001, "message": "x"}))
+    )
+
+    assert error.code == 40093001
+
+
+def test_handle_response_raises_on_err_code_in_2xx():
+    bot, _ = create_bot()
+
+    with pytest.raises(ActionFailed) as exc_info:
+        bot._handle_response(Response(200, content='{"err_code": 40093001}'))
+
+    assert exc_info.value.code == 40093001
+
+
+def test_handle_response_accepts_zero_err_code():
+    bot, _ = create_bot()
+
+    assert bot._handle_response(
+        Response(200, content='{"err_code": 0, "id": "x"}')
+    ) == {"err_code": 0, "id": "x"}

@@ -1073,7 +1073,15 @@ class Bot(BaseBot):
 
         # 文档规定 201/202 为异步成功（如进入审核），仍可能带返回体
         if 200 <= response.status_code < 300:
-            return response.content and json.loads(response.content)
+            data = response.content and json.loads(response.content)
+            # 平台可能以 2xx + 非零 err_code 表示业务失败
+            if isinstance(data, dict) and data.get("err_code", 0) not in (
+                None,
+                0,
+                "0",
+            ):
+                raise ActionFailed(response)
+            return data
         elif response.status_code == 401:
             raise UnauthorizedException(response)
         elif response.status_code in (404, 405):

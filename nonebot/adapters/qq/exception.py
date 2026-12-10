@@ -36,7 +36,9 @@ class ActionFailed(BaseActionFailed, QQAdapterException):
 
     @property
     def code(self) -> int | None:
-        return None if self.body is None else self.body.get("code", None)
+        if self.body is None:
+            return None
+        return self.body.get("err_code", self.body.get("code", None))
 
     @property
     def message(self) -> str | None:
