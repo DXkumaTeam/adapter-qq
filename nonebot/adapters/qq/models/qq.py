@@ -47,6 +47,8 @@ class Attachment(BaseModel):
     width: int | None = None
     size: int | None = None
     url: str | None = None
+    voice_wav_url: str | None = None
+    asr_refer_text: str | None = None
 
     @field_validator("url", mode="after")
     def check_url(cls, v: str):

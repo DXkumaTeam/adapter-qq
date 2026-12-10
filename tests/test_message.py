@@ -1,13 +1,19 @@
 from nonebot.adapters.qq.message import Message
-from nonebot.adapters.qq.models import GroupMentionEveryone, GroupMentionUser, QQMessage
+from nonebot.adapters.qq.models import (
+    Attachment,
+    GroupMentionEveryone,
+    GroupMentionUser,
+    QQMessage,
+)
 
 
-def _qq_message(content: str, mentions=None) -> QQMessage:
+def _qq_message(content: str, mentions=None, attachments=None) -> QQMessage:
     return QQMessage(
         id="1",
         content=content,
         timestamp="2024-01-01T00:00:00+00:00",
         mentions=mentions,
+        attachments=attachments,
     )
 
 
@@ -91,3 +97,30 @@ def test_from_qq_message_still_handles_mention_user():
     assert len(ats) == 1
     assert ats[0].data["user_id"] == "123"
     assert ats[0].data["username"] == "alice"
+
+
+def test_voice_attachment_is_audio_with_asr_fields():
+    message = _qq_message(
+        "",
+        attachments=[
+            Attachment(
+                content_type="voice",
+                url="https://example.com/voice.silk",
+                voice_wav_url="https://example.com/voice.wav",
+                asr_refer_text="你好",
+            )
+        ],
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert [(seg.type, seg.data) for seg in result] == [
+        (
+            "audio",
+            {
+                "url": "https://example.com/voice.silk",
+                "voice_wav_url": "https://example.com/voice.wav",
+                "asr_refer_text": "你好",
+            },
+        )
+    ]
