@@ -29,14 +29,6 @@ DRIVER=~aiohttp
 DRIVER=~fastapi
 ```
 
-### QQ_IS_SANDBOX
-
-是否为沙盒模式，默认为 `False`。
-
-```dotenv
-QQ_IS_SANDBOX=true
-```
-
 ### QQ_BOTS
 
 配置机器人帐号 `id` `secret`，intent 需要根据机器人类型以及需要的事件进行配置。
