@@ -243,3 +243,30 @@ async def test_upload_media_image_completes_with_etag():
         if request.url.path.endswith("/v2/media-images/complete")
     )
     assert complete_request.json["md5"] == "abc123"
+
+
+@pytest.mark.asyncio
+async def test_upload_prepare_rejects_file_over_200mb():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="不能超过 200000000"):
+        await bot.post_c2c_upload_prepare(
+            openid="USER",
+            file_type=4,
+            file_name="big.bin",
+            file_size=200000001,
+            md5="m",
+            sha1="s",
+            md5_10m="m10",
+        )
+
+    with pytest.raises(ValueError, match="不能超过 200000000"):
+        await bot.post_group_upload_prepare(
+            group_openid="GROUP",
+            file_type=4,
+            file_name="big.bin",
+            file_size=200000001,
+            md5="m",
+            sha1="s",
+            md5_10m="m10",
+        )

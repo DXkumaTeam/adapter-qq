@@ -122,6 +122,7 @@ if TYPE_CHECKING:
 FILE_BDH_ERROR_CODE = 40093001
 
 MEDIA_IMAGE_MAX_SIZE = 10 * 1000 * 1000
+FILE_MAX_SIZE = 200 * 1000 * 1000
 MEDIA_IMAGE_CONTENT_TYPE_BY_SUFFIX = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -2250,6 +2251,10 @@ class Bot(BaseBot):
         sha1: str,
         md5_10m: str,
     ) -> PostC2CFilesPrepareReturn:
+        if file_size > FILE_MAX_SIZE:
+            raise ValueError(
+                f"文件不能超过 {FILE_MAX_SIZE} 字节，当前为 {file_size} 字节"
+            )
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath(
@@ -2618,6 +2623,10 @@ class Bot(BaseBot):
         sha1: str,
         md5_10m: str,
     ) -> PostGroupFilesPrepareReturn:
+        if file_size > FILE_MAX_SIZE:
+            raise ValueError(
+                f"文件不能超过 {FILE_MAX_SIZE} 字节，当前为 {file_size} 字节"
+            )
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath(
