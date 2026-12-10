@@ -1041,6 +1041,25 @@ class Bot(BaseBot):
         kwargs["media"] = await self._build_qq_media(
             message, msg_type=msg_type, is_group=False, openid=openid
         )
+        if stream := kwargs.pop("stream", None):
+            # stream 段走独立的流式消息接口，普通 messages 接口没有该字段
+            markdown = kwargs.get("markdown")
+            return await self.post_stream_messages(
+                openid=openid,
+                content_raw=(
+                    markdown.content
+                    if markdown is not None and markdown.content
+                    else (kwargs.get("content") or "")
+                ),
+                index=stream.index,
+                input_state=1 if stream.state in (1, 11) else 10,
+                content_type="markdown" if markdown is not None else "text",
+                stream_msg_id=stream.id,
+                event_id=event_id,
+                msg_id=msg_id,
+                msg_seq=msg_seq,
+                is_wakeup=is_wakeup,
+            )
 
         return await self.post_c2c_messages(
             openid=openid,

@@ -347,6 +347,47 @@ async def test_get_user_info():
     assert info.allow_proactive_msg is True
 
 
+def test_stream_segment_id_is_optional():
+    segment = MessageSegment.stream(1, index=0)
+
+    assert segment.data["stream"].id is None
+    assert segment.data["stream"].index == 0
+
+
+@pytest.mark.asyncio
+async def test_c2c_stream_segment_routes_to_stream_api():
+    bot, adapter = create_bot({"id": "STREAM"})
+
+    await bot.send_to_c2c(
+        openid="USER",
+        message=MessageSegment.text("hi") + MessageSegment.stream(1, None, 0),
+    )
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/v2/users/USER/stream_messages"
+    assert request.json["content_raw"] == "hi"
+    assert request.json["input_state"] == 1
+    assert request.json["index"] == 0
+    assert request.json["content_type"] == "text"
+
+
+@pytest.mark.asyncio
+async def test_c2c_stream_segment_uses_markdown_content():
+    bot, adapter = create_bot({"id": "STREAM"})
+
+    await bot.send_to_c2c(
+        openid="USER",
+        message=MessageSegment.markdown(MessageMarkdown(content="**hi**"))
+        + MessageSegment.stream(10, "STREAM_ID", 1),
+    )
+
+    request = adapter.requests[-1]
+    assert request.json["content_raw"] == "**hi**"
+    assert request.json["content_type"] == "markdown"
+    assert request.json["input_state"] == 10
+    assert request.json["stream_msg_id"] == "STREAM_ID"
+
+
 @pytest.mark.asyncio
 async def test_post_stream_messages():
     bot, adapter = create_bot({"id": "STREAM", "remain_msg_len": 100})
