@@ -102,7 +102,6 @@ def test_from_qq_message_still_handles_mention_user():
     assert ats[0].data["username"] == "alice"
 
 
-<<<<<<< HEAD
 def test_voice_attachment_is_audio_with_asr_fields():
     message = _qq_message(
         "",

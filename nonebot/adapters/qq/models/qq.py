@@ -191,6 +191,34 @@ class UploadConfig(BaseModel):
     retry_delay: int
 
 
+class MediaImagePrepareReturn(BaseModel):
+    upload_id: str
+    presigned_url: str
+    expires_in: int
+
+
+class MediaImageCompleteReturn(BaseModel):
+    image_id: str
+    url: str
+    ttl: int | None = None
+    preview_url: str | None = None
+
+
+class MediaImage(BaseModel):
+    image_id: str
+    url: str
+    file_name: str | None = None
+    preview_url: str | None = None
+    created_at: int | None = None
+    expires_at: int | None = None
+
+
+class MediaImageListReturn(BaseModel):
+    images: list[MediaImage]
+    next_cursor: str | None = None
+    total: int | None = None
+
+
 class PostC2CFilesPrepareReturn(BaseModel):
     upload_id: str
     block_size: int
@@ -493,6 +521,10 @@ __all__ = [
     "JoinRequest",
     "JoinRequestListReturn",
     "Media",
+    "MediaImage",
+    "MediaImageCompleteReturn",
+    "MediaImageListReturn",
+    "MediaImagePrepareReturn",
     "MemberBlacklistOpReturn",
     "MemberMuteState",
     "MessageActionButton",
