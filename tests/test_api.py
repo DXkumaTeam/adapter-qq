@@ -992,6 +992,28 @@ async def test_send_replies_to_guild_member_event_with_channel():
 
 
 @pytest.mark.asyncio
+async def test_send_guild_member_event_with_explicit_channel_id():
+    bot, adapter = create_bot(GUILD_MESSAGE_RESPONSE)
+    event = type_validate_python(
+        GuildMemberAddEvent,
+        {
+            "event_id": "EVENT",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "guild_id": "GUILD",
+            "op_user_id": "OPERATOR",
+            "joined_at": datetime.now(timezone.utc).isoformat(),
+            "user": {"id": "USER", "username": "user"},
+        },
+    )
+
+    await bot.send(event=event, message="hi", channel_id="CHANNEL")
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/channels/CHANNEL/messages"
+    assert request.json["event_id"] == "EVENT"
+
+
+@pytest.mark.asyncio
 async def test_send_guild_member_event_without_channel_hints_manual_route():
     bot, _ = create_bot(GUILD_MESSAGE_RESPONSE)
     event = type_validate_python(
@@ -1567,6 +1589,17 @@ async def test_group_list_limits():
 
 
 @pytest.mark.asyncio
+async def test_group_member_blacklist_get_uses_json_body():
+    bot, adapter = create_bot({"users": [], "next_cursor": ""})
+
+    await bot.get_group_member_blacklist(group_openid="GROUP", limit=10)
+
+    request = adapter.requests[-1]
+    assert request.json == {"limit": 10}
+    assert not request.url.query
+
+
+@pytest.mark.asyncio
 async def test_batch_remove_group_members_limit():
     bot, _ = create_bot()
 
@@ -1660,7 +1693,6 @@ async def test_more_group_and_guild_limits():
         await bot.post_group_member_blacklist(
             group_openid="GROUP", op="add", member_openids=["U"] * 21
         )
-
     with pytest.raises(ValueError, match="1-50"):
         await bot.get_join_approval_strategies(limit=51)
 
@@ -1669,6 +1701,24 @@ async def test_more_group_and_guild_limits():
 
     with pytest.raises(ValueError, match="1-400"):
         await bot.get_members(guild_id="GUILD", limit=401)
+
+
+@pytest.mark.asyncio
+async def test_mute_accepts_naive_timestamp_string():
+    bot, _ = create_bot()
+
+    await bot.set_group_members_mute(
+        group_id="GROUP",
+        members=[
+            SetMemberMuteState(
+                op="add",
+                member_openid="U",
+                mute_expire_at=(datetime.now(timezone.utc) + timedelta(days=10))
+                .replace(tzinfo=None)
+                .isoformat(),
+            )
+        ],
+    )
 
 
 @pytest.mark.asyncio

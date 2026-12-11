@@ -1290,15 +1290,18 @@ class Bot(BaseBot):
             )
         elif isinstance(event, GuildMemberEvent):
             # 文档允许 GUILD_MEMBER_ADD/UPDATE/REMOVE 用 event_id 被动回复，但
-            # 事件体没有 channel_id：载荷带了才能自动路由，否则提示手动指定。
-            if event.channel_id:
+            # 事件体没有 channel_id：需由调用方通过 send(..., channel_id=...)
+            # 指定，载荷恰好带了该字段时也可自动路由。
+            channel_id = event.channel_id or kwargs.get("channel_id")
+            if channel_id:
                 return await self.send_to_channel(
-                    channel_id=event.channel_id,
+                    channel_id=channel_id,
                     message=message,
                     event_id=event.event_id,
                 )
             raise RuntimeError(
                 "GUILD_MEMBER_* 事件没有 channel_id，请使用 "
+                "send(event, message, channel_id=...) 或 "
                 "send_to_channel(channel_id=..., event_id=event.event_id) 回复"
             )
 
@@ -3406,6 +3409,8 @@ class Bot(BaseBot):
                 expire_at = datetime.fromisoformat(member.mute_expire_at)
             except ValueError:
                 continue
+            if expire_at.tzinfo is None:
+                expire_at = expire_at.astimezone()
             # 允许 1 分钟误差：timedelta 在模型校验时换算，到这里复核时已过了一小段时间
             if expire_at - now > timedelta(days=30, minutes=1):
                 raise ValueError("禁言时长最多 30 天")
@@ -3671,7 +3676,7 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "v2", "groups", group_openid, "member_blacklist"
             ),
-            params=exclude_none({"cursor": cursor, "limit": limit}),
+            json=exclude_none({"cursor": cursor, "limit": limit}),
         )
         return type_validate_python(
             GroupMemberBlacklistReturn, await self._request(request)
