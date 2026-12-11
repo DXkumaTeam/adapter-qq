@@ -211,6 +211,18 @@ _CONTENT_SEGMENT_TYPES = frozenset(
     }
 )
 
+# 走 msg_type=7 媒体字段的段类型
+_MEDIA_SEGMENT_TYPES = (
+    "image",
+    "video",
+    "audio",
+    "file",
+    "file_image",
+    "file_video",
+    "file_audio",
+    "file_file",
+)
+
 
 async def _check_reply(
     bot: "Bot",
@@ -752,14 +764,7 @@ class Bot(BaseBot):
             or message["card"]
             or message["ark"]
             or message["embed"]
-            or message["image"]
-            or message["audio"]
-            or message["video"]
-            or message["file"]
-            or message["file_image"]
-            or message["file_audio"]
-            or message["file_video"]
-            or message["file_file"]
+            or any(message[seg_type] for seg_type in _MEDIA_SEGMENT_TYPES)
         ):
             return message
         content = message.extract_content(escape_text=False)
@@ -777,16 +782,9 @@ class Bot(BaseBot):
         """媒体段跟文本/embed/ark/markdown/keyboard 或同类媒体混排时，
         msg_type=7 只让 media 字段生效，其余内容会被静默丢弃。
         """
-        media_segs = (
-            message["image"]
-            + message["video"]
-            + message["audio"]
-            + message["file"]
-            + message["file_image"]
-            + message["file_video"]
-            + message["file_audio"]
-            + message["file_file"]
-        )
+        media_segs = [
+            seg for seg_type in _MEDIA_SEGMENT_TYPES for seg in message[seg_type]
+        ]
         text_like = (
             any(seg.data.get("text", "").strip() for seg in message["text"])
             or Bot._mergeable_tag_segments(message)
@@ -834,16 +832,9 @@ class Bot(BaseBot):
     @staticmethod
     def _check_card_and_input_notify_conflicts(message: Message) -> None:
         """card（msg_type=8）和 input_notify（msg_type=6）各自独占消息内容。"""
-        media_segs = (
-            message["image"]
-            + message["video"]
-            + message["audio"]
-            + message["file"]
-            + message["file_image"]
-            + message["file_video"]
-            + message["file_audio"]
-            + message["file_file"]
-        )
+        media_segs = [
+            seg for seg_type in _MEDIA_SEGMENT_TYPES for seg in message[seg_type]
+        ]
         card_segs = message["card"]
         input_notify_segs = message["input_notify"]
 
@@ -944,19 +935,7 @@ class Bot(BaseBot):
             )
         if markdown_dependents:
             return 2
-        if any(
-            message[seg_type]
-            for seg_type in (
-                "image",
-                "audio",
-                "video",
-                "file",
-                "file_image",
-                "file_audio",
-                "file_video",
-                "file_file",
-            )
-        ):
+        if any(message[seg_type] for seg_type in _MEDIA_SEGMENT_TYPES):
             return 7
         return 0
 
@@ -1080,14 +1059,7 @@ class Bot(BaseBot):
                 or message["prompt_keyboard"]
                 or message["action_button"]
                 or message["reference"]
-                or message["image"]
-                or message["audio"]
-                or message["video"]
-                or message["file"]
-                or message["file_image"]
-                or message["file_audio"]
-                or message["file_video"]
-                or message["file_file"]
+                or any(message[seg_type] for seg_type in _MEDIA_SEGMENT_TYPES)
             )
             if unsupported:
                 raise MessageSegmentConflict(
