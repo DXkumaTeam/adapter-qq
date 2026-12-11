@@ -472,6 +472,36 @@ async def test_c2c_stream_segment_passes_reset():
 
 
 @pytest.mark.asyncio
+async def test_post_c2c_rejects_msg_id_with_event_id():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="二选一"):
+        await bot.post_c2c_messages(
+            openid="USER", msg_type=0, content="hi", msg_id="MSG", event_id="EVENT"
+        )
+
+
+@pytest.mark.asyncio
+async def test_c2c_stream_rejects_template_markdown():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="模板"):
+        await bot.send_to_c2c(
+            openid="USER",
+            message=MessageSegment.markdown(MessageMarkdown(template_id=1))
+            + MessageSegment.stream(1, None, 0),
+        )
+
+
+@pytest.mark.asyncio
+async def test_c2c_stream_requires_content():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="至少需要"):
+        await bot.send_to_c2c(openid="USER", message=MessageSegment.stream(1, None, 0))
+
+
+@pytest.mark.asyncio
 async def test_post_stream_messages():
     bot, adapter = create_bot({"id": "STREAM", "remain_msg_len": 100})
 
@@ -1106,6 +1136,16 @@ async def test_upload_media_image_rejects_unknown_extension():
 
 
 @pytest.mark.asyncio
+async def test_upload_media_image_rejects_jpg_suffix():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="扩展名"):
+        await bot.upload_media_image(
+            file_name="a.jpg", content_type="image/jpeg", data=b"data"
+        )
+
+
+@pytest.mark.asyncio
 async def test_upload_media_image_rejects_content_type_mismatch():
     bot, _ = create_bot()
 
@@ -1163,10 +1203,15 @@ def test_menu_limits_items_and_sub_items():
         MenuItem(type="menu", sub_menu_items=[])
 
 
-def test_menu_link_must_be_http_or_https():
+def test_menu_link_must_be_https():
+    with pytest.raises(ValueError, match="https"):
+        MenuItem(type="link", link="http://example.com")
     with pytest.raises(ValueError, match="http/https"):
         MenuItem(type="link", link="ftp://example.com")
-    assert MenuItem(type="link", link="http://example.com").link == (
+
+
+def test_panel_link_allows_http():
+    assert PanelItem(type="link", link="http://example.com").link == (
         "http://example.com"
     )
 

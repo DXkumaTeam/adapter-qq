@@ -16,15 +16,24 @@ class MenuSwitch(BaseModel):
     default: bool | None = None
 
 
-class _MenuLinkMixin(BaseModel):
+class _LinkMixin(BaseModel):
     link: str | None = None
 
     @field_validator("link")
     @classmethod
     def check_link(cls, v: str | None):
-        # 面板文档未要求 https，只要是可以打开的 http(s) 链接
         if v is not None and urlparse(v).scheme not in ("http", "https"):
             raise ValueError("link 必须是 http/https 地址")
+        return v
+
+
+class _MenuLinkMixin(_LinkMixin):
+    @field_validator("link")
+    @classmethod
+    def check_https_link(cls, v: str | None):
+        # 菜单文档要求链接必须以 https:// 开头；面板没有这个限制
+        if v is not None and not v.startswith("https://"):
+            raise ValueError("菜单 link 必须以 https:// 开头")
         return v
 
 
