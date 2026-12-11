@@ -145,6 +145,8 @@ class InputNotify(BaseModel):
 
 
 # Message Keyboard
+# 消息键盘结构。msg-btn 页把下列字段标为必填，autogen 字段表却统一标“否”；
+# 客户端渲染依赖它们，这里按 msg-btn 从严
 class Permission(BaseModel):
     type: int
     specify_role_ids: list[str] | None = None
