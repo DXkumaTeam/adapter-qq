@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Literal, TypedDict, Union, overload
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, Union, overload
 from typing_extensions import NotRequired, Self, override
 
 from nonebot.compat import type_validate_python
@@ -270,6 +270,20 @@ class MessageSegment(BaseMessageSegment["Message"]):
             return segment_type(type=_type, data=value.get("data", {}))
         raise ValueError(f"Segment type {_type!r} can not be converted to {cls}")
 
+    @classmethod
+    def _validate_model_field(cls, value, field: str, model: type[Any]) -> Self:
+        """校验并转换只有单个模型字段的段，如 embed/ark/markdown 等。"""
+        instance = super()._validate(value)
+        if field not in instance.data:
+            raise ValueError(
+                f"Expected dict with '{field}' in 'data' for {cls.__name__},"
+                f" got {value}"
+            )
+        raw = instance.data[field]
+        if not isinstance(raw, model):
+            instance.data[field] = type_validate_python(model, raw)
+        return instance
+
 
 class _TextData(TypedDict):
     text: str
@@ -411,14 +425,7 @@ class Embed(MessageSegment):
     @classmethod
     @override
     def _validate(cls, value) -> Self:
-        instance = super()._validate(value)
-        if "embed" not in instance.data:
-            raise ValueError(
-                f"Expected dict with 'embed' in 'data' for Embed, got {value}"
-            )
-        if not isinstance(embed := instance.data["embed"], MessageEmbed):
-            instance.data["embed"] = type_validate_python(MessageEmbed, embed)
-        return instance
+        return cls._validate_model_field(value, "embed", MessageEmbed)
 
 
 class _ArkData(TypedDict):
@@ -437,12 +444,7 @@ class Ark(MessageSegment):
     @classmethod
     @override
     def _validate(cls, value) -> Self:
-        instance = super()._validate(value)
-        if "ark" not in instance.data:
-            raise ValueError(f"Expected dict with 'ark' in 'data' for Ark, got {value}")
-        if not isinstance(ark := instance.data["ark"], MessageArk):
-            instance.data["ark"] = type_validate_python(MessageArk, ark)
-        return instance
+        return cls._validate_model_field(value, "ark", MessageArk)
 
 
 class _ReferenceData(TypedDict):
@@ -461,16 +463,7 @@ class Reference(MessageSegment):
     @classmethod
     @override
     def _validate(cls, value) -> Self:
-        instance = super()._validate(value)
-        if "reference" not in instance.data:
-            raise ValueError(
-                f"Expected dict with 'reference' in 'data' for Reference, got {value}"
-            )
-        if not isinstance(reference := instance.data["reference"], MessageReference):
-            instance.data["reference"] = type_validate_python(
-                MessageReference, reference
-            )
-        return instance
+        return cls._validate_model_field(value, "reference", MessageReference)
 
 
 class _MarkdownData(TypedDict):
@@ -489,14 +482,7 @@ class Markdown(MessageSegment):
     @classmethod
     @override
     def _validate(cls, value) -> Self:
-        instance = super()._validate(value)
-        if "markdown" not in instance.data:
-            raise ValueError(
-                f"Expected dict with 'markdown' in 'data' for Markdown, got {value}"
-            )
-        if not isinstance(markdown := instance.data["markdown"], MessageMarkdown):
-            instance.data["markdown"] = type_validate_python(MessageMarkdown, markdown)
-        return instance
+        return cls._validate_model_field(value, "markdown", MessageMarkdown)
 
 
 class _KeyboardData(TypedDict):
@@ -515,14 +501,7 @@ class Keyboard(MessageSegment):
     @classmethod
     @override
     def _validate(cls, value) -> Self:
-        instance = super()._validate(value)
-        if "keyboard" not in instance.data:
-            raise ValueError(
-                f"Expected dict with 'keyboard' in 'data' for Keyboard, got {value}"
-            )
-        if not isinstance(keyboard := instance.data["keyboard"], MessageKeyboard):
-            instance.data["keyboard"] = type_validate_python(MessageKeyboard, keyboard)
-        return instance
+        return cls._validate_model_field(value, "keyboard", MessageKeyboard)
 
 
 class _CardData(TypedDict):
@@ -541,14 +520,7 @@ class Card(MessageSegment):
     @classmethod
     @override
     def _validate(cls, value) -> Self:
-        instance = super()._validate(value)
-        if "card" not in instance.data:
-            raise ValueError(
-                f"Expected dict with 'card' in 'data' for Card, got {value}"
-            )
-        if not isinstance(card := instance.data["card"], MessageCard):
-            instance.data["card"] = type_validate_python(MessageCard, card)
-        return instance
+        return cls._validate_model_field(value, "card", MessageCard)
 
 
 class _InputNotifyData(TypedDict):
@@ -567,17 +539,7 @@ class InputNotifySegment(MessageSegment):
     @classmethod
     @override
     def _validate(cls, value) -> Self:
-        instance = super()._validate(value)
-        if "input_notify" not in instance.data:
-            raise ValueError(
-                f"Expected dict with 'input_notify' in 'data' for InputNotifySegment,"
-                f" got {value}"
-            )
-        if not isinstance(input_notify := instance.data["input_notify"], InputNotify):
-            instance.data["input_notify"] = type_validate_python(
-                InputNotify, input_notify
-            )
-        return instance
+        return cls._validate_model_field(value, "input_notify", InputNotify)
 
 
 class _ActionButtonData(TypedDict):
@@ -598,19 +560,7 @@ class ActionButton(MessageSegment):
     @classmethod
     @override
     def _validate(cls, value) -> Self:
-        instance = super()._validate(value)
-        if "action_button" not in instance.data:
-            raise ValueError(
-                "Expected dict with 'action_button' in 'data' for ActionButton,"
-                f" got {value}"
-            )
-        if not isinstance(
-            action_button := instance.data["action_button"], MessageActionButton
-        ):
-            instance.data["action_button"] = type_validate_python(
-                MessageActionButton, action_button
-            )
-        return instance
+        return cls._validate_model_field(value, "action_button", MessageActionButton)
 
 
 class _PromptKeyboardData(TypedDict):
@@ -631,20 +581,9 @@ class PromptKeyboard(MessageSegment):
     @classmethod
     @override
     def _validate(cls, value) -> Self:
-        instance = super()._validate(value)
-        if "prompt_keyboard" not in instance.data:
-            raise ValueError(
-                "Expected dict with 'prompt_keyboard' in 'data' for PromptKeyboard,"
-                f" got {value}"
-            )
-        if not isinstance(
-            prompt_keyboard := instance.data["prompt_keyboard"],
-            MessagePromptKeyboard,
-        ):
-            instance.data["prompt_keyboard"] = type_validate_python(
-                MessagePromptKeyboard, prompt_keyboard
-            )
-        return instance
+        return cls._validate_model_field(
+            value, "prompt_keyboard", MessagePromptKeyboard
+        )
 
 
 class _StreamData(TypedDict):
@@ -665,14 +604,7 @@ class Stream(MessageSegment):
     @classmethod
     @override
     def _validate(cls, value) -> Self:
-        instance = super()._validate(value)
-        if "stream" not in instance.data:
-            raise ValueError(
-                f"Expected dict with 'stream' in 'data' for Stream, got {value}"
-            )
-        if not isinstance(stream := instance.data["stream"], MessageStream):
-            instance.data["stream"] = type_validate_python(MessageStream, stream)
-        return instance
+        return cls._validate_model_field(value, "stream", MessageStream)
 
 
 SEGMENT_TYPE_MAP: dict[str, type[MessageSegment]] = {
