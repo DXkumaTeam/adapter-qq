@@ -57,7 +57,9 @@ async def test_group_reply_removes_automatic_mention():
     assert event.reply is not None
     assert event.reply.content == "都登不上"
     assert [(segment.type, segment.data) for segment in event.get_message()] == [
-        ("text", {"text": "zssm"})
+        ("text", {"text": "zssm"}),
+        ("text", {"text": "\n"}),
+        ("text", {"text": "都登不上"}),
     ]
 
 
@@ -102,7 +104,7 @@ async def test_group_reply_to_bot_remains_to_me():
     await _check_reply(bot, event)
 
     assert event.to_me is True
-    assert event.get_message().extract_plain_text() == "zssm"
+    assert event.get_message().extract_plain_text() == "zssm\n都登不上"
 
 
 @pytest.mark.asyncio
