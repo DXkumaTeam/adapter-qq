@@ -159,7 +159,6 @@ MEDIA_IMAGE_MAX_SIZE = 10 * 1000 * 1000
 FILE_MAX_SIZE = 200 * 1000 * 1000
 MEDIA_IMAGE_CONTENT_TYPE_BY_SUFFIX = {
     ".png": "image/png",
-    ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".gif": "image/gif",
     ".webp": "image/webp",
@@ -689,7 +688,9 @@ class Bot(BaseBot):
         是结构化卡片数据无法合并，模板 markdown 没有自由文本位置。
         """
         text_segs = message["text"]
-        text_like = text_segs + Bot._mergeable_tag_segments(message)
+        text_like = (
+            text_segs + Bot._mergeable_tag_segments(message) + message["ark_data"]
+        )
         markdown_segs = message["markdown"]
         ark_segs = message["ark"]
         template_markdown_segs = [
@@ -703,7 +704,7 @@ class Bot(BaseBot):
             raise MessageSegmentConflict(
                 "模板 markdown 段（template_id/custom_template_id）不支持与其他"
                 " markdown 段或 text/mention_user/mention_everyone/"
-                "mention_channel/emoji 段混排：模板消息没有自由文本位置，"
+                "mention_channel/emoji/ark_data 段混排：模板消息没有自由文本位置，"
                 "无法合并"
             )
         if markdown_segs and text_segs:
@@ -713,11 +714,16 @@ class Bot(BaseBot):
                 "进 markdown，请把文本内容写进 markdown 段本身，或者不要在同一条"
                 "消息里使用 markdown 段"
             )
+        if markdown_segs and message["ark_data"]:
+            raise MessageSegmentConflict(
+                "markdown 段不能与 ark_data 混排：QQ 官方 API 要求发送 markdown"
+                " 消息时 content 字段必须为空，而 ark_data 会回退填充 content"
+            )
         if ark_segs and (markdown_segs or text_like):
             raise MessageSegmentConflict(
                 "ark 段不能与 markdown 段或 text/mention_user/mention_everyone/"
-                "mention_channel/emoji 段混排：QQ 官方 API 要求发送 markdown 消息时"
-                " content/ark 字段必须为空"
+                "mention_channel/emoji/ark_data 段混排：QQ 官方 API 要求发送"
+                " markdown 消息时 content/ark 字段必须为空"
             )
 
     @staticmethod
@@ -846,6 +852,7 @@ class Bot(BaseBot):
                 or message["emoji"]
                 or message["markdown"]
                 or message["ark"]
+                or message["ark_data"]
                 or message["embed"]
                 or (include_keyboard and message["keyboard"])
                 or message["prompt_keyboard"]
@@ -856,8 +863,8 @@ class Bot(BaseBot):
         # 卡片文档字段表允许选填 keyboard，示例未带；放宽为可与 keyboard 同发
         if card_segs and other_content(include_keyboard=False):
             raise MessageSegmentConflict(
-                "card 段不能与其他内容段混排：QQ 官方 API 发送 card 消息时"
-                " msg_type=8，content 等字段必须为空"
+                "card 段不能与其他内容段（含 ark_data）混排：QQ 官方 API 发送"
+                " card 消息时 msg_type=8，content 等字段必须为空"
             )
         if input_notify_segs and (message["card"] or other_content()):
             raise MessageSegmentConflict(
@@ -1057,12 +1064,9 @@ class Bot(BaseBot):
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=True
         )
-        msg_type = self._resolve_qq_msg_type(message, kwargs, is_group=False)
-        kwargs["media"] = await self._build_qq_media(
-            message, msg_type=msg_type, is_group=False, openid=openid
-        )
         if stream := kwargs.pop("stream", None):
-            # stream 段走独立的流式消息接口，该接口只有 content_raw 字段
+            # stream 段走独立的流式消息接口，该接口只有 content_raw 字段；
+            # 先判断再上传媒体，避免拒绝前白传一遍文件
             unsupported = (
                 message["card"]
                 or message["ark"]
@@ -1087,13 +1091,26 @@ class Bot(BaseBot):
                     " 卡片/ark/embed/input_notify/键盘/媒体字段"
                 )
             markdown = kwargs.get("markdown")
+            if (
+                markdown is not None
+                and markdown.template_id is None
+                and markdown.custom_template_id is None
+            ):
+                content_raw = markdown.content or kwargs.get("content") or ""
+            elif markdown is not None:
+                raise MessageSegmentConflict(
+                    "模板 markdown 段没有 content，无法用于流式消息，"
+                    "请改用带 content 的 markdown 段"
+                )
+            else:
+                content_raw = kwargs.get("content") or ""
+            if not content_raw:
+                raise MessageSegmentConflict(
+                    "stream 段至少需要一段文本或 content 形式的 markdown 内容"
+                )
             return await self.post_stream_messages(
                 openid=openid,
-                content_raw=(
-                    markdown.content
-                    if markdown is not None and markdown.content
-                    else (kwargs.get("content") or "")
-                ),
+                content_raw=content_raw,
                 index=stream.index,
                 input_state=1 if stream.state in (1, 11) else 10,
                 content_type="markdown" if markdown is not None else "text",
@@ -1104,6 +1121,10 @@ class Bot(BaseBot):
                 msg_seq=msg_seq,
                 is_wakeup=is_wakeup,
             )
+        msg_type = self._resolve_qq_msg_type(message, kwargs, is_group=False)
+        kwargs["media"] = await self._build_qq_media(
+            message, msg_type=msg_type, is_group=False, openid=openid
+        )
         # 普通消息接口的主动唤醒与被动回复互斥；流式接口允许 is_wakeup 搭配
         # msg_id（文档：is_wakeup=true 时跳过有效期校验）。
         if is_wakeup and (msg_id or event_id):
@@ -2585,6 +2606,9 @@ class Bot(BaseBot):
         elif timestamp is None:
             timestamp = int(datetime.now(timezone.utc).timestamp())
 
+        if msg_id is not None and event_id is not None:
+            raise ValueError("msg_id 与 event_id 必须二选一")
+
         json_data = exclude_none(
             {
                 "msg_type": msg_type,
@@ -2928,7 +2952,7 @@ class Bot(BaseBot):
         )
         if expected_content_type is None:
             raise ValueError(
-                "素材图片扩展名必须为 .png/.jpg/.jpeg/.gif/.webp，"
+                "素材图片扩展名必须为 .png/.jpeg/.gif/.webp，"
                 f"当前为 {Path(file_name).suffix or '(无扩展名)'}"
             )
         if expected_content_type != content_type:
@@ -2989,6 +3013,8 @@ class Bot(BaseBot):
         is_wakeup: bool | None = None,
     ) -> PostStreamMessagesReturn:
         """流式发送单聊消息，每个分片使用相同的 stream_msg_id。"""
+        if msg_id is not None and event_id is not None:
+            raise ValueError("msg_id 与 event_id 必须二选一")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath(
@@ -3058,6 +3084,9 @@ class Bot(BaseBot):
             timestamp = int(timestamp.timestamp())
         elif timestamp is None:
             timestamp = int(datetime.now(timezone.utc).timestamp())
+
+        if msg_id is not None and event_id is not None:
+            raise ValueError("msg_id 与 event_id 必须二选一")
 
         request = Request(
             "POST",

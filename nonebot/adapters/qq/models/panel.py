@@ -3,11 +3,11 @@ from typing import Literal
 from nonebot.compat import field_validator
 from pydantic import BaseModel
 
-from .menu import _display_len, _MenuLinkMixin
+from .menu import _display_len, _LinkMixin
 
 
 # Command panel
-class PanelItem(_MenuLinkMixin):
+class PanelItem(_LinkMixin):
     name: str | None = None
     desc: str | None = None
     type: Literal["command", "link"] | None = None
@@ -43,7 +43,8 @@ class Panel(BaseModel):
     @field_validator("remark")
     @classmethod
     def check_remark(cls, v: str | None):
-        if v is not None and _display_len(v) > 255:
+        # 面板文档只写“最多 255 个字符”，没有菜单的“约 N 个汉字”口径
+        if v is not None and len(v) > 255:
             raise ValueError("remark 最多 255 个字符")
         return v
 

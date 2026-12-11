@@ -2,7 +2,9 @@ import pytest
 
 from nonebot.adapters.qq import Bot, Message, MessageSegment
 from nonebot.adapters.qq.exception import MessageSegmentConflict
+from nonebot.adapters.qq.message import ArkDataSegment
 from nonebot.adapters.qq.models import (
+    ArkData,
     InputNotify,
     MessageActionButton,
     MessageArk,
@@ -21,6 +23,32 @@ def _prompt_keyboard() -> MessagePromptKeyboard:
     return MessagePromptKeyboard(
         keyboard=PromptKeyboardModel(content=PromptContent(rows=[]))
     )
+
+
+def _ark_data_segment() -> ArkDataSegment:
+    return ArkDataSegment("ark_data", data={"ark_data": ArkData(prompt="摘要")})
+
+
+def test_markdown_with_ark_data_conflict():
+    message = MessageSegment.markdown("a") + _ark_data_segment()
+    with pytest.raises(MessageSegmentConflict, match="ark_data"):
+        Bot._resolve_message_conflicts(message, is_group=False)
+
+
+def test_card_with_ark_data_conflict():
+    message = (
+        MessageSegment.card(
+            MessageCard(
+                type="tuwen",
+                content=MessageCardContent(
+                    title="t", description="d", url="https://a", pic_url="https://b"
+                ),
+            )
+        )
+        + _ark_data_segment()
+    )
+    with pytest.raises(MessageSegmentConflict, match="ark_data"):
+        Bot._resolve_message_conflicts(message, is_group=False)
 
 
 def test_message_segment_conflict_is_exported_from_package_root():
