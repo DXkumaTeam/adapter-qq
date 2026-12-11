@@ -528,7 +528,7 @@ class Adapter(BaseAdapter):
 
         try:
             signature = binascii.unhexlify(signature)
-        except (binascii.Error, ValueError):
+        except binascii.Error:
             log("WARNING", "Signature is not valid hex")
             return Response(403, content="Invalid signature")
         if len(signature) != 64 or signature[63] & 224 != 0:

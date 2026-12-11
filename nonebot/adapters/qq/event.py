@@ -497,28 +497,27 @@ class GroupAtMessageCreateEvent(GroupMessageCreateEvent):
 class InteractionCreateEvent(NoticeEvent, ButtonInteraction):
     __type__ = EventType.INTERACTION_CREATE
 
-    @override
-    def get_user_id(self) -> str:
+    def _chat_target(self) -> tuple[str, str]:
         if self.chat_type in (0, None) and self.data.resolved.user_id:
-            return cast(str, self.data.resolved.user_id)
+            return "guild", cast(str, self.data.resolved.user_id)
         elif self.chat_type in (1, None) and self.group_member_openid:
-            return cast(str, self.group_member_openid)
+            return "group", cast(str, self.group_member_openid)
         elif self.chat_type in (2, None) and self.user_openid:
-            return cast(str, self.user_openid)
+            return "friend", cast(str, self.user_openid)
         raise ValueError(f"Unknown chat_type: {self.chat_type}")
 
     @override
+    def get_user_id(self) -> str:
+        return self._chat_target()[1]
+
+    @override
     def get_session_id(self) -> str:
-        if self.chat_type in (0, None) and self.data.resolved.user_id:
-            return (
-                f"guild_{self.guild_id}_channel_{self.channel_id}"
-                f"_{self.data.resolved.user_id}"
-            )
-        elif self.chat_type in (1, None) and self.group_member_openid:
-            return f"group_{self.group_openid}_{self.group_member_openid}"
-        elif self.chat_type in (2, None) and self.user_openid:
-            return f"friend_{self.user_openid}"
-        raise ValueError(f"Unknown chat_type: {self.chat_type}")
+        kind, user_id = self._chat_target()
+        if kind == "guild":
+            return f"guild_{self.guild_id}_channel_{self.channel_id}_{user_id}"
+        elif kind == "group":
+            return f"group_{self.group_openid}_{user_id}"
+        return f"friend_{user_id}"
 
 
 # Message Audit Event

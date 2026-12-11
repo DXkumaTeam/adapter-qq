@@ -11,6 +11,7 @@ from typing import (
     Any,
     Literal,
     NoReturn,
+    TypeAlias,
     cast,
     overload,
 )
@@ -148,6 +149,9 @@ if TYPE_CHECKING:
 
 # 分片转存 BDH 通道异常，请重试
 FILE_BDH_ERROR_CODE = 40093001
+
+QQMessageType: TypeAlias = Literal[0, 1, 2, 3, 4, 6, 7, 8]
+GroupMessageType: TypeAlias = Literal[0, 1, 2, 3, 4, 7, 8]
 
 DEFAULT_FILENAME = "default.bin"
 
@@ -913,7 +917,7 @@ class Bot(BaseBot):
     @staticmethod
     def _resolve_qq_msg_type(
         message: Message, kwargs: dict[str, Any], *, is_group: bool
-    ) -> int:
+    ) -> QQMessageType:
         """根据发送参数和消息段决定 C2C/群聊消息的 msg_type。
 
         群聊接口缺少的字段（input_notify、prompt_keyboard 等）在群聊场景下
@@ -1167,7 +1171,8 @@ class Bot(BaseBot):
 
         return await self.post_group_messages(
             group_openid=group_openid,
-            msg_type=msg_type,
+            # 群聊不支持 msg_type=6；resolver 在该分支已提前拒绝
+            msg_type=cast("GroupMessageType", msg_type),
             msg_id=msg_id,
             msg_seq=msg_seq,
             event_id=event_id,
@@ -2578,7 +2583,7 @@ class Bot(BaseBot):
         *,
         openid: str,
         # 文档只列 0/2/6/7/8；1/3/4 为历史兼容（3 仍用于 ark）
-        msg_type: Literal[0, 1, 2, 3, 4, 6, 7, 8],
+        msg_type: QQMessageType,
         content: str | None = None,
         markdown: MessageMarkdown | None = None,
         keyboard: MessageKeyboard | None = None,
@@ -3063,7 +3068,7 @@ class Bot(BaseBot):
         *,
         group_openid: str,
         # 文档只列 0/2/6/7/8；1/3/4 为历史兼容（3 仍用于 ark）
-        msg_type: Literal[0, 1, 2, 3, 4, 7, 8],
+        msg_type: GroupMessageType,
         content: str | None = None,
         markdown: MessageMarkdown | None = None,
         keyboard: MessageKeyboard | None = None,
