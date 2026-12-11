@@ -685,6 +685,7 @@ class Bot(BaseBot):
         for seg_type in (
             "embed",
             "ark",
+            "ark_data",
             "reference",
             "keyboard",
             "card",
@@ -902,7 +903,14 @@ class Bot(BaseBot):
         Bot._check_media_conflicts(message)
         Bot._check_card_and_input_notify_conflicts(message)
         if is_group:
-            message = Bot._convert_group_mentions_to_markdown(message)
+            had_ark_data = bool(message["ark_data"])
+            converted = Bot._convert_group_mentions_to_markdown(message)
+            if converted is not message and had_ark_data:
+                raise MessageSegmentConflict(
+                    "群聊文本带 @/表情时会自动转成 markdown，此时不能再携带"
+                    " ark_data：markdown 消息的 content 必须为空，卡片摘要会被丢弃"
+                )
+            message = converted
         Bot._check_keyboard_requires_markdown(message, is_group=is_group)
         return Bot._merge_markdown_with_tags(message)
 
@@ -1081,7 +1089,7 @@ class Bot(BaseBot):
                 )
             else:
                 content_raw = kwargs.get("content") or ""
-            if not content_raw:
+            if not content_raw.strip():
                 raise MessageSegmentConflict(
                     "stream 段至少需要一段文本或 content 形式的 markdown 内容"
                 )
@@ -3061,7 +3069,7 @@ class Bot(BaseBot):
         self,
         *,
         group_openid: str,
-        # 文档只列 0/2/6/7/8；1/3/4 为历史兼容（3 仍用于 ark）
+        # 文档只列 0/2/7/8（群聊没有 input_notify）；1/3/4 为历史兼容（3 用于 ark）
         msg_type: GroupMessageType,
         content: str | None = None,
         markdown: MessageMarkdown | None = None,

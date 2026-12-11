@@ -32,7 +32,7 @@ class _MenuLinkMixin(_LinkMixin):
     @classmethod
     def check_https_link(cls, v: str | None):
         # 菜单文档要求链接必须以 https:// 开头；面板没有这个限制
-        if v is not None and not v.startswith("https://"):
+        if v is not None and not v.lower().startswith("https://"):
             raise ValueError("菜单 link 必须以 https:// 开头")
         return v
 

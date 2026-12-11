@@ -220,6 +220,53 @@ def test_inbound_103_quote_without_content_uses_elements():
     assert Message.from_qq_message(message).extract_plain_text() == "被引用内容"
 
 
+def test_inbound_103_quote_does_not_suppress_body_mentions():
+    message = type_validate_python(
+        QQMessage,
+        {
+            "id": "1",
+            "content": "hi",
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "message_type": 103,
+            "mentions": [
+                {
+                    "scope": "single",
+                    "bot": False,
+                    "id": "BODY",
+                    "is_you": False,
+                    "member_openid": "BODY",
+                    "username": "body",
+                }
+            ],
+            "msg_elements": [
+                {"msg_idx": "REFIDX_A", "content": '<qqbot-at-user id="QUOTE" />'}
+            ],
+        },
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert [seg.data["user_id"] for seg in result["mention_user"]] == [
+        "BODY",
+        "QUOTE",
+    ]
+
+
+def test_inbound_103_whitespace_content_has_no_leading_newline():
+    message = type_validate_python(
+        QQMessage,
+        {
+            "id": "1",
+            "content": " ",
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "message_type": 103,
+            "msg_elements": [{"msg_idx": "REFIDX_A", "content": "quote"}],
+        },
+    )
+
+    assert Message.from_qq_message(message).extract_plain_text() == " quote"
+
+
 def test_inbound_parallel_message_is_preserved():
     message = type_validate_python(
         QQMessage,

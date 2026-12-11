@@ -51,6 +51,22 @@ def test_card_with_ark_data_conflict():
         Bot._resolve_message_conflicts(message, is_group=False)
 
 
+def test_duplicate_ark_data_conflict():
+    message = Message(_ark_data_segment()) + _ark_data_segment()
+    with pytest.raises(MessageSegmentConflict, match="ark_data"):
+        Bot._resolve_message_conflicts(message, is_group=False)
+
+
+def test_group_tag_with_ark_data_conflict():
+    message = (
+        MessageSegment.text("看这个")
+        + MessageSegment.mention_user("USER")
+        + _ark_data_segment()
+    )
+    with pytest.raises(MessageSegmentConflict, match="ark_data"):
+        Bot._resolve_message_conflicts(message, is_group=True)
+
+
 def test_message_segment_conflict_is_exported_from_package_root():
     from nonebot.adapters.qq import MessageSegmentConflict as ExportedConflict
 

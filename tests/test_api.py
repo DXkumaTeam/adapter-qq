@@ -502,6 +502,17 @@ async def test_c2c_stream_requires_content():
 
 
 @pytest.mark.asyncio
+async def test_c2c_stream_rejects_whitespace_only_content():
+    bot, _ = create_bot()
+
+    with pytest.raises(MessageSegmentConflict, match="至少需要"):
+        await bot.send_to_c2c(
+            openid="USER",
+            message=MessageSegment.text("  ") + MessageSegment.stream(1, None, 0),
+        )
+
+
+@pytest.mark.asyncio
 async def test_post_stream_messages():
     bot, adapter = create_bot({"id": "STREAM", "remain_msg_len": 100})
 
@@ -1230,6 +1241,9 @@ def test_menu_link_must_be_https():
         MenuItem(type="link", link="http://example.com")
     with pytest.raises(ValueError, match="http/https"):
         MenuItem(type="link", link="ftp://example.com")
+    assert MenuItem(type="link", link="HTTPS://example.com").link == (
+        "HTTPS://example.com"
+    )
 
 
 def test_panel_link_allows_http():
