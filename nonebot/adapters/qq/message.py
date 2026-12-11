@@ -777,19 +777,6 @@ class Message(BaseMessage[MessageSegment]):
         cls._extend_qq_content(
             msg, message.content, message.attachments, message.ark_data
         )
-        if message.msg_elements and (
-            # 103 的 msg_elements 是被引用内容，即使同时带 parallel_message 也要展开
-            message.message_type == 103
-            or (
-                message.message_type == 102
-                and not getattr(message, "parallel_message", None)
-            )
-        ):
-            for index, element in enumerate(message.msg_elements):
-                # 103 的元素是被引用内容，与本条正文之间用换行隔开
-                if message.message_type == 103 and index == 0 and message.content:
-                    msg.append(Text("text", {"text": "\n"}))
-                msg.extend(cls.from_qq_message(element))
 
         if isinstance(message, QQMessage) and message.mentions:
             mentions = {
@@ -839,6 +826,26 @@ class Message(BaseMessage[MessageSegment]):
                 if mention := mentions.get(at.data["user_id"]):
                     at.data["username"] = mention.username
                     at.data["is_bot"] = mention.is_you
+
+        # 引用/聊天记录内容放在最后，避免其中的 @ 提前占位、压掉正文的结构化
+        # mentions 与 @全体成员
+        if message.msg_elements and (
+            # 103 的 msg_elements 是被引用内容，即使同时带 parallel_message 也要展开
+            message.message_type == 103
+            or (
+                message.message_type == 102
+                and not getattr(message, "parallel_message", None)
+            )
+        ):
+            for index, element in enumerate(message.msg_elements):
+                # 103 的元素是被引用内容，与本条正文之间用换行隔开
+                if (
+                    message.message_type == 103
+                    and index == 0
+                    and message.content.strip()
+                ):
+                    msg.append(Text("text", {"text": "\n"}))
+                msg.extend(cls.from_qq_message(element))
         return msg
 
     def extract_content(self, escape_text: bool = True) -> str:
