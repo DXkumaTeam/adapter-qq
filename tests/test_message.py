@@ -205,6 +205,21 @@ def test_inbound_nested_msg_elements_are_preserved():
     assert message.msg_elements[0].msg_elements[0].content == "inner"
 
 
+def test_inbound_103_quote_without_content_uses_elements():
+    message = type_validate_python(
+        QQMessage,
+        {
+            "id": "1",
+            "content": "",
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "message_type": 103,
+            "msg_elements": [{"msg_idx": "REFIDX_A", "content": "被引用内容"}],
+        },
+    )
+
+    assert Message.from_qq_message(message).extract_plain_text() == "被引用内容"
+
+
 def test_inbound_parallel_message_is_preserved():
     message = type_validate_python(
         QQMessage,

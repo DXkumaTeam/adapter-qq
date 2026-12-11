@@ -238,6 +238,13 @@ def test_interaction_without_chat_type_derives_user_from_scene():
     assert event.get_session_id() == "friend_USER"
 
 
+def test_audio_events_exported_from_package_root():
+    import nonebot.adapters.qq as qq
+
+    assert qq.AudioOrLiveChannelMemberEnterEvent is AudioOrLiveChannelMemberEnterEvent
+    assert qq.AudioOrLiveChannelMemberExitEvent is AudioOrLiveChannelMemberExitEvent
+
+
 def test_audio_channel_member_events_are_registered():
     data = {
         "guild_id": "GUILD",
