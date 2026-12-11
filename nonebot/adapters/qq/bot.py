@@ -1,5 +1,6 @@
 import asyncio
 from base64 import b64encode
+from collections.abc import Awaitable, Callable
 from contextlib import nullcontext, suppress
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -2705,6 +2706,73 @@ class Bot(BaseBot):
             sha1=hashlib.sha1(file_data).hexdigest(),
             md5_10m=hashlib.md5(file_data[:MD5_10M_BYTES]).hexdigest(),
         )
+        await self._upload_parts(
+            prepare,
+            file_data,
+            lambda index, url, data, semaphore, timeout, delay: self._upload_part(
+                prepare.upload_id,
+                index,
+                url,
+                data,
+                lambda **kwargs: self.post_c2c_upload_part_finish(
+                    openid=openid, **kwargs
+                ),
+                semaphore,
+                timeout,
+                delay,
+            ),
+        )
+        return await self.post_c2c_files(
+            openid=openid,
+            file_type=file_type,
+            srv_send_msg=srv_send_msg,
+            upload_id=prepare.upload_id,
+            file_name=file_name,
+        )
+
+    async def _upload_part(
+        self,
+        upload_id: str,
+        index: int,
+        presigned_url: str,
+        data: bytes,
+        finish: Callable[..., Awaitable[None]],
+        semaphore: asyncio.Semaphore | None = None,
+        retry_timeout: int = 15,
+        retry_delay: int = 5,
+        max_attempts: int | None = None,
+    ) -> None:
+        if max_attempts is None:
+            max_attempts = max(1, retry_timeout // max(retry_delay, 1) + 1)
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1")
+
+        async with semaphore or nullcontext():
+            await self.put_upload_part(presigned_url=presigned_url, data=data)
+            md5 = hashlib.md5(data).hexdigest()
+            for attempt in range(max_attempts):
+                try:
+                    await finish(
+                        upload_id=upload_id,
+                        part_index=index,
+                        block_size=len(data),
+                        md5=md5,
+                    )
+                except ActionFailed as e:
+                    if e.code != FILE_BDH_ERROR_CODE or attempt == max_attempts - 1:
+                        raise
+                    await asyncio.sleep(retry_delay)
+                else:
+                    break
+
+    async def _upload_parts(
+        self,
+        prepare: PostC2CFilesPrepareReturn | PostGroupFilesPrepareReturn,
+        file_data: bytes,
+        make_part: Callable[
+            [int, str, bytes, asyncio.Semaphore, int, int], Awaitable[None]
+        ],
+    ) -> None:
         semaphore = asyncio.Semaphore(prepare.upload_config.concurrency)
         tasks = []
         offset = 0
@@ -2712,9 +2780,7 @@ class Bot(BaseBot):
             size = part.block_size or prepare.block_size
             tasks.append(
                 asyncio.create_task(
-                    self._c2c_upload_part(
-                        openid,
-                        prepare.upload_id,
+                    make_part(
                         part.index,
                         part.presigned_url,
                         file_data[offset : offset + size],
@@ -2731,50 +2797,6 @@ class Bot(BaseBot):
             for task in tasks:
                 if not task.done():
                     task.cancel()
-
-        return await self.post_c2c_files(
-            openid=openid,
-            file_type=file_type,
-            srv_send_msg=srv_send_msg,
-            upload_id=prepare.upload_id,
-            file_name=file_name,
-        )
-
-    async def _c2c_upload_part(
-        self,
-        openid: str,
-        upload_id: str,
-        index: int,
-        presigned_url: str,
-        data: bytes,
-        semaphore: asyncio.Semaphore | None = None,
-        retry_timeout: int = 15,
-        retry_delay: int = 5,
-        max_attempts: int | None = None,
-    ) -> None:
-        if max_attempts is None:
-            max_attempts = max(1, retry_timeout // max(retry_delay, 1) + 1)
-        if max_attempts < 1:
-            raise ValueError("max_attempts must be at least 1")
-
-        async with semaphore or nullcontext():
-            await self.put_upload_part(presigned_url=presigned_url, data=data)
-            md5 = hashlib.md5(data).hexdigest()
-            for attempt in range(max_attempts):
-                try:
-                    await self.post_c2c_upload_part_finish(
-                        openid=openid,
-                        upload_id=upload_id,
-                        part_index=index,
-                        block_size=len(data),
-                        md5=md5,
-                    )
-                except ActionFailed as e:
-                    if e.code != FILE_BDH_ERROR_CODE or attempt == max_attempts - 1:
-                        raise
-                    await asyncio.sleep(retry_delay)
-                else:
-                    break
 
     @API
     async def post_c2c_upload_prepare(
@@ -3176,33 +3198,22 @@ class Bot(BaseBot):
             sha1=hashlib.sha1(file_data).hexdigest(),
             md5_10m=hashlib.md5(file_data[:MD5_10M_BYTES]).hexdigest(),
         )
-        semaphore = asyncio.Semaphore(prepare.upload_config.concurrency)
-        tasks = []
-        offset = 0
-        for part in prepare.parts:
-            size = part.block_size or prepare.block_size
-            tasks.append(
-                asyncio.create_task(
-                    self._group_upload_part(
-                        group_openid,
-                        prepare.upload_id,
-                        part.index,
-                        part.presigned_url,
-                        file_data[offset : offset + size],
-                        semaphore,
-                        prepare.upload_config.retry_timeout,
-                        prepare.upload_config.retry_delay,
-                    )
-                )
-            )
-            offset += size
-        try:
-            await asyncio.gather(*tasks)
-        finally:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-
+        await self._upload_parts(
+            prepare,
+            file_data,
+            lambda index, url, data, semaphore, timeout, delay: self._upload_part(
+                prepare.upload_id,
+                index,
+                url,
+                data,
+                lambda **kwargs: self.post_group_upload_part_finish(
+                    group_openid=group_openid, **kwargs
+                ),
+                semaphore,
+                timeout,
+                delay,
+            ),
+        )
         return await self.post_group_files(
             group_openid=group_openid,
             file_type=file_type,
@@ -3210,42 +3221,6 @@ class Bot(BaseBot):
             upload_id=prepare.upload_id,
             file_name=file_name,
         )
-
-    async def _group_upload_part(
-        self,
-        group_openid: str,
-        upload_id: str,
-        index: int,
-        presigned_url: str,
-        data: bytes,
-        semaphore: asyncio.Semaphore | None = None,
-        retry_timeout: int = 15,
-        retry_delay: int = 5,
-        max_attempts: int | None = None,
-    ) -> None:
-        if max_attempts is None:
-            max_attempts = max(1, retry_timeout // max(retry_delay, 1) + 1)
-        if max_attempts < 1:
-            raise ValueError("max_attempts must be at least 1")
-
-        async with semaphore or nullcontext():
-            await self.put_upload_part(presigned_url=presigned_url, data=data)
-            md5 = hashlib.md5(data).hexdigest()
-            for attempt in range(max_attempts):
-                try:
-                    await self.post_group_upload_part_finish(
-                        group_openid=group_openid,
-                        upload_id=upload_id,
-                        part_index=index,
-                        block_size=len(data),
-                        md5=md5,
-                    )
-                except ActionFailed as e:
-                    if e.code != FILE_BDH_ERROR_CODE or attempt == max_attempts - 1:
-                        raise
-                    await asyncio.sleep(retry_delay)
-                else:
-                    break
 
     @API
     async def post_group_upload_prepare(
