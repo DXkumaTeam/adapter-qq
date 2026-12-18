@@ -1935,3 +1935,45 @@ async def test_c2c_stream_omits_reset_by_default():
     )
 
     assert "reset" not in adapter.requests[-1].json
+
+
+SCHEDULE_RESPONSE = {
+    "id": "SCHEDULE",
+    "name": "日程",
+    "start_timestamp": "2026-01-01T00:00:00+08:00",
+    "end_timestamp": "2026-01-01T01:00:00+08:00",
+}
+
+
+@pytest.mark.asyncio
+async def test_schedule_jump_channel_id_serialized_as_string():
+    bot, adapter = create_bot(SCHEDULE_RESPONSE)
+
+    await bot.post_schedule(
+        channel_id="CHANNEL",
+        name="日程",
+        start_timestamp=1,
+        end_timestamp=2,
+        jump_channel_id="JUMP",
+        remind_type=1,
+    )
+    assert adapter.requests[-1].json["schedule"]["jump_channel_id"] == "JUMP"
+
+    await bot.patch_schedule(
+        channel_id="CHANNEL",
+        schedule_id="SCHEDULE",
+        jump_channel_id=123,  # type: ignore[arg-type]
+    )
+    assert adapter.requests[-1].json["schedule"]["jump_channel_id"] == "123"
+
+
+@pytest.mark.asyncio
+async def test_put_interaction_code_is_optional():
+    bot, adapter = create_bot()
+
+    await bot.put_interaction(interaction_id="INTERACTION")
+    assert adapter.requests[-1].url.path == "/interactions/INTERACTION"
+    assert adapter.requests[-1].json == {}
+
+    await bot.put_interaction(interaction_id="INTERACTION", code=2)
+    assert adapter.requests[-1].json == {"code": 2}
