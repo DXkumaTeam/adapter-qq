@@ -130,13 +130,14 @@ async def test_patch_channel_uses_speak_permission_field():
 
 
 @pytest.mark.asyncio
-async def test_post_channels_requires_position():
-    bot, _ = create_bot(CHANNEL_RESPONSE)
+async def test_post_channels_position_is_optional():
+    bot, adapter = create_bot(CHANNEL_RESPONSE)
 
-    with pytest.raises(TypeError):
-        await bot.post_channels(  # type: ignore[call-arg]
-            guild_id="GUILD", name="channel", type=0, sub_type=0
-        )
+    await bot.post_channels(guild_id="GUILD", name="channel", type=0, sub_type=0)
+
+    data = adapter.requests[-1].json
+    assert data == {"name": "channel", "type": 0, "sub_type": 0}
+    assert "position" not in data
 
 
 def test_channel_parses_string_permissions():

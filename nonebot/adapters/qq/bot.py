@@ -1579,13 +1579,14 @@ class Bot(BaseBot):
         name: str,
         type: ChannelType | int,
         sub_type: ChannelSubType | int,
-        position: int,
+        position: int | None = None,
         parent_id: str | None = None,
         private_type: PrivateType | int | None = None,
         private_user_ids: list[str] | None = None,
         speak_permission: SpeakPermission | int | None = None,
         application_id: str | None = None,
     ) -> Channel:
+        # 文档字段表 position 标非必填；不传由服务端追加到分组末尾
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("guilds", guild_id, "channels"),
