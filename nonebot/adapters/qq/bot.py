@@ -935,6 +935,8 @@ class Bot(BaseBot):
                 "embed 段不支持在单聊/群聊消息中发送，请改用 markdown 或 ark 段"
             )
         if kwargs.get("ark"):
+            # 文档 msg_type 列表只列 0/2/6/7/8（群聊 0/2/7/8）且字段表无 ark，
+            # 但 markdown 说明仍提到 ark；按历史兼容保留 3，待实机确认
             return 3
         markdown_dependents = kwargs.get("markdown") or kwargs.get("keyboard")
         if not is_group:
