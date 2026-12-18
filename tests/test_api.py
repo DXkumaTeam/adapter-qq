@@ -1592,6 +1592,74 @@ async def test_upload_prepare_rejects_file_over_200mb():
 
 
 @pytest.mark.asyncio
+async def test_get_group_announces_parses_and_uses_query():
+    bot, adapter = create_bot(
+        {
+            "announces": [
+                {
+                    "content": "入群须知",
+                    "publish_time": "2026-12-03T16:20:34+08:00",
+                    "pinned": False,
+                    "publisher_openid": "PUB",
+                    "publisher_name": "owner",
+                    "read_count": 0,
+                    "images": [],
+                    "type": "instruction",
+                }
+            ],
+            "next_cursor": "",
+        }
+    )
+
+    result = await bot.get_group_announces(group_openid="GROUP", limit=10)
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/v2/groups/GROUP/announces"
+    assert request.url.query["limit"] == "10"
+    assert result.announces[0].type == "instruction"
+
+    with pytest.raises(ValueError, match="1-50"):
+        await bot.get_group_announces(group_openid="GROUP", limit=51)
+
+
+@pytest.mark.asyncio
+async def test_group_info_and_bot_state_keep_new_fields():
+    bot, _ = create_bot(
+        {
+            "group_openid": "GROUP",
+            "group_name": "群",
+            "group_finger_memo": "",
+            "group_class_text": "",
+            "group_tags": [],
+            "group_member_num": 1,
+            "owner_openid": "OWNER",
+            "owner_union_openid": "U_OWNER",
+        }
+    )
+
+    info = await bot.get_group_info(group_id="GROUP")
+
+    assert info.owner_openid == "OWNER"
+    assert info.owner_union_openid == "U_OWNER"
+
+    bot, _ = create_bot(
+        {
+            "member_openid": "BOT",
+            "joined_at": "2025-06-15T14:30:00+08:00",
+            "allow_proactive_msg": False,
+            "recv_msg_setting": "only_mention",
+            "member_role": "admin",
+            "admin_permissions": [
+                {"permission": "remove_member", "group_authorized": True}
+            ],
+        }
+    )
+    state = await bot.get_group_bot_state(group_id="GROUP")
+    assert state.admin_permissions is not None
+    assert state.admin_permissions[0].group_authorized is True
+
+
+@pytest.mark.asyncio
 async def test_group_list_limits():
     bot, _ = create_bot()
 

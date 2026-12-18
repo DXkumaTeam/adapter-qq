@@ -275,6 +275,20 @@ class GroupInfoReturn(BaseModel):
     group_tags: list[str]
     group_member_num: int
     union_group_openid: str | None = None
+    owner_openid: str | None = None
+    owner_union_openid: str | None = None
+
+
+class BotPermissionItem(BaseModel):
+    permission: str
+    """remove_member / recall_others_message / at_all_members"""
+    group_authorized: bool
+
+
+class BotPermissionChangeItem(BaseModel):
+    permission: str
+    """remove_member / recall_others_message / at_all_members"""
+    enabled: bool
 
 
 class GroupBotStateReturn(BaseModel):
@@ -283,6 +297,23 @@ class GroupBotStateReturn(BaseModel):
     allow_proactive_msg: bool
     recv_msg_setting: Literal["all", "only_mention", "mention_and_context"]
     member_role: Literal["member", "owner", "admin"]
+    admin_permissions: list[BotPermissionItem] | None = None
+
+
+class GroupAnnouncement(BaseModel):
+    content: str
+    publish_time: datetime
+    pinned: bool
+    publisher_openid: str
+    publisher_name: str
+    read_count: int
+    images: list[str]
+    type: Literal["announcement", "instruction"]
+
+
+class GroupAnnouncementsReturn(BaseModel):
+    announces: list[GroupAnnouncement]
+    next_cursor: str
 
 
 class MemberMuteState(BaseModel):
@@ -537,12 +568,16 @@ __all__ = [
     "BatchMuteReturn",
     "BatchRemoveMembersReturn",
     "BlacklistUser",
+    "BotPermissionChangeItem",
+    "BotPermissionItem",
     "FriendAddAuthor",
     "FriendAuthor",
     "GenerateUrlLinkData",
     "GenerateUrlLinkReturn",
     "GlobalMuteRule",
     "GroupAction",
+    "GroupAnnouncement",
+    "GroupAnnouncementsReturn",
     "GroupBotStateReturn",
     "GroupInfoReturn",
     "GroupMember",

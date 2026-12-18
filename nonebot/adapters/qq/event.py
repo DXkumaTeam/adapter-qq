@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, TypeVar, cast
+from typing import TYPE_CHECKING, Literal, TypeVar, cast
 from typing_extensions import override
 
 from nonebot.utils import escape_tag
@@ -11,6 +11,8 @@ from .message import Message
 from .models import (
     AudioAction,
     AutoApproved,
+    BotPermissionChangeItem,
+    BotPermissionItem,
     ButtonInteraction,
     Channel,
     ForumAuditResult,
@@ -130,8 +132,12 @@ class EventType(str, Enum):
     # GROUP_MEMBER_EVENT
     GROUP_MEMBER_ADD = "GROUP_MEMBER_ADD"
     GROUP_MEMBER_REMOVE = "GROUP_MEMBER_REMOVE"
+    GROUP_MEMBER_ROLE_CHANGE = "GROUP_MEMBER_ROLE_CHANGE"
 
     GROUP_JOIN_REQUEST = "GROUP_JOIN_REQUEST"
+    GROUP_BOT_PERMISSION_CHANGE = "GROUP_BOT_PERMISSION_CHANGE"
+    GROUP_BOT_PROACTIVE_MSG_CHANGE = "GROUP_BOT_PROACTIVE_MSG_CHANGE"
+    GROUP_BOT_RECV_SCOPE_CHANGE = "GROUP_BOT_RECV_SCOPE_CHANGE"
 
     # SUBSCRIBE_MESSAGE
     SUBSCRIBE_MESSAGE_STATUS = "SUBSCRIBE_MESSAGE_STATUS"
@@ -787,6 +793,53 @@ class GroupMemberRemoveEvent(GroupMemberEvent):
 
 
 @register_event_class
+class GroupMemberRoleChangeEvent(NoticeEvent):
+    __type__ = EventType.GROUP_MEMBER_ROLE_CHANGE
+
+    timestamp: datetime
+    group_openid: str
+    member_openid: str
+    op_member_openid: str
+    member_role: Literal["member", "admin", "owner"]
+    previous_member_role: str
+    admin_permissions: list[BotPermissionItem] | None = None
+
+    @override
+    def get_user_id(self) -> str:
+        return self.member_openid
+
+    @override
+    def get_session_id(self) -> str:
+        return f"group_{self.group_openid}_{self.member_openid}"
+
+
+@register_event_class
+class GroupBotPermissionChangeEvent(GroupRobotEvent):
+    __type__ = EventType.GROUP_BOT_PERMISSION_CHANGE
+
+    bot_openid: str
+    changes: list[BotPermissionChangeItem]
+
+
+@register_event_class
+class GroupBotProactiveMsgChangeEvent(GroupRobotEvent):
+    __type__ = EventType.GROUP_BOT_PROACTIVE_MSG_CHANGE
+
+    bot_openid: str
+    allow_proactive_msg: bool
+    previous_allow_proactive_msg: bool
+
+
+@register_event_class
+class GroupBotRecvScopeChangeEvent(GroupRobotEvent):
+    __type__ = EventType.GROUP_BOT_RECV_SCOPE_CHANGE
+
+    bot_openid: str
+    recv_msg_setting: Literal["all", "only_mention", "mention_and_context"]
+    previous_recv_msg_setting: str
+
+
+@register_event_class
 class GroupJoinRequestEvent(NoticeEvent, JoinRequest):
     __type__ = EventType.GROUP_JOIN_REQUEST
 
@@ -860,11 +913,15 @@ __all__ = [
     "FriendRobotEvent",
     "GroupAddRobotEvent",
     "GroupAtMessageCreateEvent",
+    "GroupBotPermissionChangeEvent",
+    "GroupBotProactiveMsgChangeEvent",
+    "GroupBotRecvScopeChangeEvent",
     "GroupDelRobotEvent",
     "GroupJoinRequestEvent",
     "GroupMemberAddEvent",
     "GroupMemberEvent",
     "GroupMemberRemoveEvent",
+    "GroupMemberRoleChangeEvent",
     "GroupMessageCreateEvent",
     "GroupMsgReceiveEvent",
     "GroupMsgRejectEvent",
