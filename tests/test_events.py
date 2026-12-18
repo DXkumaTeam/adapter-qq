@@ -7,7 +7,11 @@ from nonebot.adapters.qq.event import (
     ChannelCreateEvent,
     FriendAddEvent,
     GroupAddRobotEvent,
+    GroupBotPermissionChangeEvent,
+    GroupBotProactiveMsgChangeEvent,
+    GroupBotRecvScopeChangeEvent,
     GroupMemberRemoveEvent,
+    GroupMemberRoleChangeEvent,
     GroupMessageCreateEvent,
     GuildCreateEvent,
     GuildDeleteEvent,
@@ -243,6 +247,89 @@ def test_audio_events_exported_from_package_root():
 
     assert qq.AudioOrLiveChannelMemberEnterEvent is AudioOrLiveChannelMemberEnterEvent
     assert qq.AudioOrLiveChannelMemberExitEvent is AudioOrLiveChannelMemberExitEvent
+
+
+def test_new_group_events_parse_doc_examples():
+    permission = type_validate_python(
+        GroupBotPermissionChangeEvent,
+        {
+            "timestamp": 1796119332,
+            "group_openid": "GROUP",
+            "bot_openid": "BOT",
+            "op_member_openid": "OP",
+            "changes": [
+                {"permission": "recall_others_message", "enabled": True},
+            ],
+        },
+    )
+    assert permission.changes[0].enabled is True
+    assert permission.get_session_id() == "group_GROUP_OP"
+
+    proactive = type_validate_python(
+        GroupBotProactiveMsgChangeEvent,
+        {
+            "timestamp": 1796119332,
+            "group_openid": "GROUP",
+            "bot_openid": "BOT",
+            "op_member_openid": "OP",
+            "allow_proactive_msg": False,
+            "previous_allow_proactive_msg": True,
+        },
+    )
+    assert proactive.previous_allow_proactive_msg is True
+
+    scope = type_validate_python(
+        GroupBotRecvScopeChangeEvent,
+        {
+            "timestamp": 1796119332,
+            "group_openid": "GROUP",
+            "bot_openid": "BOT",
+            "op_member_openid": "OP",
+            "recv_msg_setting": "all",
+            "previous_recv_msg_setting": "only_mention",
+        },
+    )
+    assert scope.recv_msg_setting == "all"
+
+    role = type_validate_python(
+        GroupMemberRoleChangeEvent,
+        {
+            "timestamp": 1796119332,
+            "group_openid": "GROUP",
+            "member_openid": "MEMBER",
+            "op_member_openid": "OP",
+            "member_role": "admin",
+            "previous_member_role": "member",
+            "admin_permissions": [
+                {"permission": "remove_member", "group_authorized": True},
+            ],
+        },
+    )
+    assert role.admin_permissions is not None
+    assert role.admin_permissions[0].permission == "remove_member"
+    assert role.get_user_id() == "MEMBER"
+
+
+def test_new_group_events_dispatch_from_payload():
+    from nonebot.adapters.qq.models import Dispatch
+
+    event = Adapter.payload_to_event(
+        Dispatch(
+            opcode=0,
+            type="GROUP_MEMBER_ROLE_CHANGE",
+            id="EVENT",
+            data={
+                "timestamp": 1796119332,
+                "group_openid": "GROUP",
+                "member_openid": "MEMBER",
+                "op_member_openid": "OP",
+                "member_role": "admin",
+                "previous_member_role": "member",
+                "admin_permissions": [],
+            },
+        )
+    )
+    assert isinstance(event, GroupMemberRoleChangeEvent)
 
 
 def test_audio_channel_member_events_are_registered():

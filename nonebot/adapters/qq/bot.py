@@ -80,6 +80,7 @@ from .models import (
     GetThreadReturn,
     GetThreadsListReturn,
     GroupAction,
+    GroupAnnouncementsReturn,
     GroupBotStateReturn,
     GroupInfoReturn,
     GroupMemberBlacklistReturn,
@@ -3338,6 +3339,32 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath("v2", "groups", group_id, "bot_state"),
         )
         return type_validate_python(GroupBotStateReturn, await self._request(request))
+
+    @API
+    async def get_group_announces(
+        self,
+        *,
+        group_openid: str,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> GroupAnnouncementsReturn:
+        """查询群公告与入群须知列表（需白名单权限）。
+
+        文档把 cursor/limit 列在“请求体”下，但请求示例与同组 GET 分页接口一致，
+        走 query 参数。
+        """
+        if limit is not None and not 1 <= limit <= 50:
+            raise ValueError("limit 必须为 1-50")
+        request = Request(
+            "GET",
+            self.adapter.get_api_base().joinpath(
+                "v2", "groups", group_openid, "announces"
+            ),
+            params=exclude_none({"cursor": cursor, "limit": limit}),
+        )
+        return type_validate_python(
+            GroupAnnouncementsReturn, await self._request(request)
+        )
 
     @API
     async def get_group_mute_setting(
