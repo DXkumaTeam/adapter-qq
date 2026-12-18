@@ -1812,3 +1812,26 @@ async def test_join_request_list_uses_json_body():
     request = adapter.requests[-1]
     assert request.json == {"limit": 10}
     assert not request.url.query
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("put_channel_permissions", "/channels/C/members/U/permissions"),
+        ("put_channel_roles_permissions", "/channels/C/roles/R/permissions"),
+    ],
+)
+async def test_put_channel_permissions_omits_none_fields(method, path):
+    bot, adapter = create_bot({})
+
+    if method == "put_channel_permissions":
+        await bot.put_channel_permissions(channel_id="C", user_id="U", add=1)
+    else:
+        await bot.put_channel_roles_permissions(channel_id="C", role_id="R", remove=4)
+
+    request = adapter.requests[-1]
+    assert request.method == "PUT"
+    assert request.url.path == path
+    expected = {"add": "1"} if method == "put_channel_permissions" else {"remove": "4"}
+    assert request.json == expected
