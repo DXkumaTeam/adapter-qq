@@ -858,6 +858,22 @@ async def test_media_image_put_sets_content_type():
     request = adapter.requests[-1]
     assert request.method == "PUT"
     assert request.headers["Content-Type"] == "image/png"
+    assert "Authorization" not in request.headers
+    assert "X-Union-Appid" not in request.headers
+
+
+@pytest.mark.asyncio
+async def test_upload_part_put_has_no_qq_authorization():
+    bot, adapter = create_bot()
+
+    await bot.put_upload_part(
+        presigned_url="https://upload.example.com/part", data=b"chunk"
+    )
+
+    request = adapter.requests[-1]
+    assert request.method == "PUT"
+    assert "Authorization" not in request.headers
+    assert "X-Union-Appid" not in request.headers
 
 
 @pytest.mark.asyncio
