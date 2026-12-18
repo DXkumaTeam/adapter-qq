@@ -1835,7 +1835,12 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "channels", channel_id, "members", user_id, "permissions"
             ),
-            json=exclude_none({"add": str(add), "remove": str(remove)}),
+            json=exclude_none(
+                {
+                    "add": str(add) if add is not None else None,
+                    "remove": str(remove) if remove is not None else None,
+                }
+            ),
         )
         return await self._request(request)
 
@@ -1865,7 +1870,12 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "channels", channel_id, "roles", role_id, "permissions"
             ),
-            json=exclude_none({"add": str(add), "remove": str(remove)}),
+            json=exclude_none(
+                {
+                    "add": str(add) if add is not None else None,
+                    "remove": str(remove) if remove is not None else None,
+                }
+            ),
         )
         return await self._request(request)
 
