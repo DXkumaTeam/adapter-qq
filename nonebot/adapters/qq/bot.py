@@ -3335,7 +3335,8 @@ class Bot(BaseBot):
         limit: int | None = None,
         start_index: int | None = None,
     ) -> PostGroupMembersReturn:
-        """分页获取群成员。当前文档索引已不收录该接口，保留兼容。"""
+        """分页获取群成员（旧 POST 接口，保留兼容）。当前文档收录的是
+        GET /v2/groups/{group_openid}/members（见 get_group_members）。"""
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("v2", "groups", group_id, "members"),
