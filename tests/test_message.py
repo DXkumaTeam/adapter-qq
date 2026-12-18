@@ -118,6 +118,17 @@ def test_from_qq_message_still_handles_mention_user():
     assert ats[0].data["username"] == "alice"
 
 
+def test_from_qq_message_accepts_mention_everyone_with_is_you_false():
+    message = _qq_message(
+        "hi",
+        mentions=[GroupMentionEveryone(scope="all", is_you=False, username="alice")],
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert result["mention_everyone"] is not None
+
+
 def test_voice_attachment_is_audio_with_asr_fields():
     message = _qq_message(
         "",
@@ -443,3 +454,12 @@ def test_reply_parallel_message_is_expanded():
     result = Message.from_qq_message(reply)
 
     assert result.extract_plain_text() == "first\nsecond"
+
+
+def test_group_mention_everyone_accepts_is_you_false_from_raw():
+    (everyone,) = type_validate_python(
+        list[GroupMentionUser | GroupMentionEveryone],
+        [{"scope": "all", "is_you": False, "username": "alice"}],
+    )
+
+    assert isinstance(everyone, GroupMentionEveryone)
