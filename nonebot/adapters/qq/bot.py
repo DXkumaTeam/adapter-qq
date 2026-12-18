@@ -1347,8 +1347,16 @@ class Bot(BaseBot):
         else:
             raise ActionFailed(response)
 
-    async def _request(self, request: Request, *, return_response: bool = False) -> Any:
-        request.headers.update(await self.get_authorization_header())
+    async def _request(
+        self,
+        request: Request,
+        *,
+        return_response: bool = False,
+        with_auth: bool = True,
+    ) -> Any:
+        # 预签名 URL 直传（COS 等第三方域名）不能带 QQ 鉴权头，也不会走 token 刷新
+        if with_auth:
+            request.headers.update(await self.get_authorization_header())
 
         try:
             response = await self.adapter.request(request)
@@ -1359,6 +1367,8 @@ class Bot(BaseBot):
             result = self._handle_response(response)
             return response if return_response else result
         except UnauthorizedException as e:
+            if not with_auth:
+                raise
             log("DEBUG", "Access token expired, try to refresh it.")
 
             # try to refresh access token
@@ -2855,7 +2865,7 @@ class Bot(BaseBot):
     @API
     async def put_upload_part(self, *, presigned_url: str, data: bytes) -> None:
         request = Request("PUT", presigned_url, content=data)
-        return await self._request(request)
+        return await self._request(request, with_auth=False)
 
     @API
     async def post_c2c_upload_part_finish(
@@ -2919,7 +2929,7 @@ class Bot(BaseBot):
             headers={"Content-Type": content_type},
             content=data,
         )
-        response = await self._request(request, return_response=True)
+        response = await self._request(request, return_response=True, with_auth=False)
         etag = response.headers.get("ETag")
         return etag.strip('"') if etag else None
 
