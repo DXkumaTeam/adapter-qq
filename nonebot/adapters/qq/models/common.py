@@ -190,7 +190,8 @@ class Action(BaseModel):
     enter: bool | None = None
     anchor: int | None = None
     modal: Modal | None = None
-    unsupport_tips: str
+    # 消息按钮指南标必填，但消息发送接口文档标“否”且示例省略
+    unsupport_tips: str | None = None
     click_limit: int | None = None  # deprecated
     at_bot_show_channel_list: bool | None = None  # deprecated
 
@@ -210,13 +211,14 @@ class Action(BaseModel):
 
 class RenderData(BaseModel):
     label: str
-    visited_label: str
+    # 消息按钮指南标必填，但消息发送接口文档写“不传则保持不变”且示例省略
+    visited_label: str | None = None
     style: int | None = None
 
     @field_validator("label", "visited_label")
     @classmethod
-    def check_label(cls, v: str):
-        if len(v) > 10:
+    def check_label(cls, v: str | None):
+        if v is not None and len(v) > 10:
             raise ValueError("按钮 label 最多 10 个字符")
         return v
 
