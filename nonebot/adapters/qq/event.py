@@ -263,7 +263,8 @@ class AudioOrLiveChannelMemberEvent(NoticeEvent):
     """2-音视频子频道 5-直播子频道"""
     user_id: str
     op_user_id: str | None = None
-    timestamp: datetime
+    # 文档示例不含 timestamp，按可选处理
+    timestamp: datetime | None = None
 
     @override
     def get_user_id(self) -> str:
@@ -716,6 +717,7 @@ class FriendAddEvent(FriendRobotEvent):
 @register_event_class
 class FriendDelEvent(FriendRobotEvent):
     __type__ = EventType.FRIEND_DEL
+    author: FriendAddAuthor | None = None
 
 
 @register_event_class
