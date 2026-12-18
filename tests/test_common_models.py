@@ -6,6 +6,7 @@ from nonebot.adapters.qq.models import (
     Button,
     InlineKeyboard,
     InlineKeyboardRow,
+    Member,
     MessageArk,
     MessageArkKv,
     MessageEmbed,
@@ -14,7 +15,10 @@ from nonebot.adapters.qq.models import (
     Permission,
     PostC2CMessagesReturn,
     PostGroupMessagesReturn,
+    PutThreadReturn,
     RenderData,
+    Schedule,
+    User,
 )
 
 
@@ -181,3 +185,62 @@ def test_action_data_required_for_callback_and_command():
         ).data
         == "callback"
     )
+
+
+def test_user_and_member_keep_documented_fields():
+    user = type_validate_python(
+        User,
+        {
+            "id": "5777414462219517083",
+            "username": "阳光小助手",
+            "avatar": "https://example.com/a.png",
+            "bot": True,
+            "union_openid": "UNION",
+            "union_user_account": "",
+            "public_flags": 0,
+            "system": False,
+            "share_url": "https://example.com/share",
+            "welcome_msg": "欢迎加入我们的群聊",
+        },
+    )
+    assert user.public_flags == 0
+    assert user.system is False
+    assert user.share_url == "https://example.com/share"
+    assert user.welcome_msg == "欢迎加入我们的群聊"
+
+    member = type_validate_python(
+        Member,
+        {
+            "user": {"id": "U", "public_flags": 0, "system": False},
+            "nick": "",
+            "roles": ["1"],
+            "joined_at": "2021-12-09T15:53:41+08:00",
+            "deaf": False,
+            "mute": False,
+            "pending": False,
+        },
+    )
+    assert member.deaf is False
+    assert member.mute is False
+    assert member.pending is False
+    assert member.user is not None
+    assert member.user.public_flags == 0
+
+
+def test_schedule_and_thread_timestamps_accept_numeric_strings():
+    schedule = type_validate_python(
+        Schedule,
+        {
+            "id": "1",
+            "name": "日程",
+            "start_timestamp": "1642076400000",
+            "end_timestamp": "1642076400123",
+        },
+    )
+    assert schedule.start_timestamp.timestamp() == pytest.approx(1642076400.0)
+    assert schedule.end_timestamp.timestamp() == pytest.approx(1642076400.123)
+
+    thread = type_validate_python(
+        PutThreadReturn, {"task_id": "TASK", "create_time": "1645503180"}
+    )
+    assert thread.create_time.timestamp() == pytest.approx(1645503180.0)

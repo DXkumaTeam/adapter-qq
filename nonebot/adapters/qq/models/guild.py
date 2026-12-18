@@ -1,6 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import IntEnum
 import json
+import re
 from typing import Any, Generic, TypeVar
 
 from nonebot.compat import (
@@ -20,6 +21,21 @@ else:
     from pydantic.generics import GenericModel
 
 T = TypeVar("T")
+
+
+def _parse_unix_timestamp(v: Any, *, milliseconds: bool) -> Any:
+    """解析文档里的数字时间戳字符串；pydantic v1 不接受 datetime 字段数字字符串"""
+    if isinstance(v, bool) or v is None:
+        return v
+    if isinstance(v, (int, float)):
+        seconds = float(v)
+    elif isinstance(v, str) and re.fullmatch(r"[+-]?\d+(?:\.\d+)?", v.strip()):
+        seconds = float(v.strip())
+    else:
+        return v
+    if milliseconds:
+        seconds /= 1000
+    return datetime.fromtimestamp(seconds, tz=timezone.utc)
 
 
 # Guild
@@ -43,6 +59,10 @@ class User(BaseModel):
     bot: bool | None = None
     union_openid: str | None = None
     union_user_account: str | None = None
+    public_flags: int | None = None
+    system: bool | None = None
+    share_url: str | None = None
+    welcome_msg: str | None = None
 
 
 # Channel
@@ -97,6 +117,9 @@ class Member(BaseModel):
     nick: str | None = None
     roles: list[str] | None = None
     joined_at: datetime
+    deaf: bool | None = None
+    mute: bool | None = None
+    pending: bool | None = None
 
 
 class GetRoleMembersReturn(BaseModel):
@@ -222,6 +245,12 @@ class Schedule(BaseModel):
     creator: Member | None = None
     jump_channel_id: str | None = None
     remind_type: RemindType | int | None = None
+
+    @field_validator("start_timestamp", "end_timestamp", mode="before")
+    @classmethod
+    def parse_timestamp(cls, v: Any):
+        # 文档为毫秒时间戳字符串
+        return _parse_unix_timestamp(v, milliseconds=True)
 
 
 # Emoji Reaction
@@ -543,6 +572,12 @@ class GetThreadReturn(BaseModel):
 class PutThreadReturn(BaseModel):
     task_id: str
     create_time: datetime
+
+    @field_validator("create_time", mode="before")
+    @classmethod
+    def parse_create_time(cls, v: Any):
+        # 文档为秒时间戳字符串
+        return _parse_unix_timestamp(v, milliseconds=False)
 
 
 # API Permission
