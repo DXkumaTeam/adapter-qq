@@ -1815,6 +1815,17 @@ async def test_join_request_list_uses_json_body():
 
 
 @pytest.mark.asyncio
+async def test_approval_strategy_list_uses_json_body():
+    bot, adapter = create_bot({"strategies": [], "next_cursor": ""})
+
+    await bot.get_join_approval_strategies(cursor="CUR", limit=10)
+
+    request = adapter.requests[-1]
+    assert request.json == {"cursor": "CUR", "limit": 10}
+    assert not request.url.query
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("method", "path"),
     [

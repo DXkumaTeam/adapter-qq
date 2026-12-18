@@ -3435,6 +3435,7 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "v2", "groups", group_id, "join_request_list"
             ),
+            # 文档把 cursor/limit 列在“请求体”下，按要求走 JSON body
             json=exclude_none({"cursor": cursor, "limit": limit}),
         )
         return type_validate_python(JoinRequestListReturn, await self._request(request))
@@ -3481,6 +3482,7 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "v2", "groups", "join_approval_strategy"
             ),
+            # 文档把 cursor/limit 列在“请求体”下，示例也带 {}，走 JSON body
             json=exclude_none({"cursor": cursor, "limit": limit}),
         )
         return type_validate_python(
@@ -3673,6 +3675,7 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "v2", "groups", group_openid, "member_blacklist"
             ),
+            # 文档把 cursor/limit 列在“请求体”下，按要求走 JSON body
             json=exclude_none({"cursor": cursor, "limit": limit}),
         )
         return type_validate_python(
