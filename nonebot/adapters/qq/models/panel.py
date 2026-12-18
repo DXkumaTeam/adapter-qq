@@ -13,6 +13,14 @@ class PanelItem(_LinkMixin):
     type: Literal["command", "link"] | None = None
     only_admin: bool | None = None
 
+    @field_validator("link")
+    @classmethod
+    def check_panel_link(cls, v: str | None):
+        # 字段说明未写协议限制，但错误码 40030008 要求 URL 以 https:// 开头
+        if v is not None and not v.lower().startswith("https://"):
+            raise ValueError("面板 link 必须以 https:// 开头")
+        return v
+
     @field_validator("name")
     @classmethod
     def check_name(cls, v: str | None):

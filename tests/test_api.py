@@ -1294,9 +1294,13 @@ def test_menu_link_must_be_https():
     )
 
 
-def test_panel_link_allows_http():
-    assert PanelItem(type="link", link="http://example.com").link == (
-        "http://example.com"
+def test_panel_link_must_be_https():
+    with pytest.raises(ValueError, match="https"):
+        PanelItem(type="link", link="http://example.com")
+    with pytest.raises(ValueError, match="http/https"):
+        PanelItem(type="link", link="ftp://example.com")
+    assert PanelItem(type="link", link="HTTPS://example.com").link == (
+        "HTTPS://example.com"
     )
 
 
