@@ -1217,6 +1217,24 @@ def test_markdown_rejects_template_with_content():
         type_validate_python(MessageMarkdown, {"template_id": 1, "content": "content"})
 
 
+def test_markdown_rejects_conflicting_template_fields():
+    with pytest.raises(ValueError, match="二选一"):
+        type_validate_python(
+            MessageMarkdown, {"template_id": 1, "custom_template_id": "tpl"}
+        )
+    with pytest.raises(ValueError, match="互斥"):
+        type_validate_python(
+            MessageMarkdown,
+            {"content": "hi", "params": [{"key": "k", "values": ["v"]}]},
+        )
+
+    markdown = type_validate_python(
+        MessageMarkdown,
+        {"template_id": 1, "params": [{"key": "k", "values": ["v"]}]},
+    )
+    assert markdown.params is not None
+
+
 def test_keyboard_requires_exactly_one_payload():
     with pytest.raises(ValueError, match="只能提供一个"):
         type_validate_python(MessageKeyboard, {})
