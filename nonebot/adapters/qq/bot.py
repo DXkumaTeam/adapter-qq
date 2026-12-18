@@ -2598,16 +2598,14 @@ class Bot(BaseBot):
         msg_seq: int | None = None,
         timestamp: int | datetime | None = None,
     ) -> PostC2CMessagesReturn:
-        # stream/prompt_keyboard/action_button/image/timestamp 未列入当前文档
-        # 字段表，按接口实测保留
+        # stream/prompt_keyboard/action_button/image 未列入当前文档字段表，
+        # 按接口实测保留；timestamp 文档请求表未列，仅在调用方显式传入时发送
         # tmp fix. content must not be none if sending media
         # if media is not None and not content:
         #    content = " "
 
         if isinstance(timestamp, datetime):
             timestamp = int(timestamp.timestamp())
-        elif timestamp is None:
-            timestamp = int(datetime.now(timezone.utc).timestamp())
 
         if msg_id is not None and event_id is not None:
             raise ValueError("msg_id 与 event_id 必须二选一")
@@ -3056,6 +3054,7 @@ class Bot(BaseBot):
                     "stream_msg_id": stream_msg_id,
                     "msg_seq": msg_seq,
                     "is_wakeup": is_wakeup,
+                    # reset 未列入当前文档请求字段表，仅在显式设置时透传
                     "reset": reset,
                 }
             ),
@@ -3099,15 +3098,14 @@ class Bot(BaseBot):
         msg_seq: int | None = None,
         timestamp: int | datetime | None = None,
     ) -> PostGroupMessagesReturn:
-        # image/timestamp 未列入当前文档字段表，按接口实测保留
+        # image 未列入当前文档字段表，按接口实测保留；
+        # timestamp 文档请求表未列，仅在调用方显式传入时发送
         # tmp fix. content must not be none if sending media
         # if media is not None and not content:
         #    content = " "
 
         if isinstance(timestamp, datetime):
             timestamp = int(timestamp.timestamp())
-        elif timestamp is None:
-            timestamp = int(datetime.now(timezone.utc).timestamp())
 
         if msg_id is not None and event_id is not None:
             raise ValueError("msg_id 与 event_id 必须二选一")

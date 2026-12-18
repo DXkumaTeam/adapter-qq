@@ -1860,3 +1860,44 @@ async def test_put_channel_permissions_omits_none_fields(method, path):
     assert request.url.path == path
     expected = {"add": "1"} if method == "put_channel_permissions" else {"remove": "4"}
     assert request.json == expected
+
+
+@pytest.mark.asyncio
+async def test_send_omits_undocumented_timestamp_by_default():
+    bot, adapter = create_bot()
+
+    await bot.send_to_c2c(openid="USER", message="hi")
+    assert "timestamp" not in adapter.requests[-1].json
+
+    await bot.send_to_group(group_openid="GROUP", message="hi")
+    assert "timestamp" not in adapter.requests[-1].json
+
+
+@pytest.mark.asyncio
+async def test_post_messages_send_timestamp_only_when_given():
+    bot, adapter = create_bot()
+
+    await bot.post_c2c_messages(
+        openid="USER", msg_type=0, content="hi", timestamp=1700000000
+    )
+    assert adapter.requests[-1].json["timestamp"] == 1700000000
+
+    await bot.post_group_messages(
+        group_openid="GROUP",
+        msg_type=0,
+        content="hi",
+        timestamp=datetime.fromtimestamp(1700000000, tz=timezone.utc),
+    )
+    assert adapter.requests[-1].json["timestamp"] == 1700000000
+
+
+@pytest.mark.asyncio
+async def test_c2c_stream_omits_reset_by_default():
+    bot, adapter = create_bot({"id": "STREAM"})
+
+    await bot.send_to_c2c(
+        openid="USER",
+        message=MessageSegment.text("hi") + MessageSegment.stream(1, "STREAM_ID", 0),
+    )
+
+    assert "reset" not in adapter.requests[-1].json
