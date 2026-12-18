@@ -1,5 +1,6 @@
 import asyncio
 import binascii
+from dataclasses import dataclass
 import json
 import sys
 from typing import Any, Literal, cast
@@ -48,6 +49,26 @@ from .store import audit_result
 from .utils import API, log
 
 RECONNECT_INTERVAL = 3.0
+# 文档：error-trace/websocket — 仅 4008/4009 可继续 Resume；4006/4007 及其余
+# 错误需重新 Identify；4914/4915 不可再连接
+WS_RESUMABLE_CLOSE_CODES = frozenset({4008, 4009})
+WS_FATAL_CLOSE_CODES = frozenset({4914, 4915})
+
+
+@dataclass
+class _ConnectionState:
+    """单个 WebSocket 连接的会话状态，分片时各连接独立维护。"""
+
+    session_id: str | None = None
+    sequence: int | None = None
+
+    @property
+    def ready(self) -> bool:
+        return self.session_id is not None
+
+    def reset(self) -> None:
+        self.session_id = None
+        self.sequence = None
 
 
 class Adapter(BaseAdapter):
@@ -182,14 +203,21 @@ class Adapter(BaseAdapter):
             # wait for session start concurrency limit
             await asyncio.sleep(gateway_info.session_start_limit.max_concurrency or 1)
 
-    async def _forward_ws(self, bot: Bot, ws_url: URL, shard: tuple[int, int]) -> None:
+    async def _forward_ws(
+        self,
+        bot: Bot,
+        ws_url: URL,
+        shard: tuple[int, int],
+        state: _ConnectionState | None = None,
+    ) -> None:
         # ws setup request
         request = Request(
             "GET",
             ws_url,
             timeout=Timeout(connect=30.0, read=None, close=30.0),
         )
-
+        if state is None:
+            state = _ConnectionState()
         heartbeat_task: "asyncio.Task | None" = None
 
         while True:
@@ -211,24 +239,36 @@ class Adapter(BaseAdapter):
                             continue
 
                         # identify/resume
-                        result = await self._authenticate(bot, ws, shard)
+                        result = await self._authenticate(bot, ws, shard, state)
                         if not result:
                             await asyncio.sleep(RECONNECT_INTERVAL)
                             continue
 
                         # start heartbeat
                         heartbeat_task = asyncio.create_task(
-                            self._heartbeat(bot, ws, heartbeat_interval)
+                            self._heartbeat(bot, ws, heartbeat_interval, state)
                         )
 
                         # process events
-                        await self._loop(bot, ws)
+                        await self._loop(bot, ws, state, shard)
                     except WebSocketClosed as e:
                         log(
                             "ERROR",
                             "<r><bg #f8bbd0>WebSocket Closed</bg #f8bbd0></r>",
                             e,
                         )
+                        if e.code in WS_FATAL_CLOSE_CODES:
+                            log(
+                                "ERROR",
+                                f"WebSocket closed with fatal code {e.code}, "
+                                "stop reconnecting",
+                            )
+                            return
+                        if e.code not in WS_RESUMABLE_CLOSE_CODES:
+                            # 4006/4007 及其他错误码不能 Resume，下次重新 Identify
+                            state.reset()
+                            if shard[1] == 1:
+                                bot.reset()
                     except Exception as e:
                         log(
                             "ERROR",
@@ -244,7 +284,7 @@ class Adapter(BaseAdapter):
                         if heartbeat_task:
                             heartbeat_task.cancel()
                             heartbeat_task = None
-                        if bot.self_id in self.bots:
+                        if shard[1] == 1 and bot.self_id in self.bots:
                             self.bot_disconnect(bot)
 
             except Exception as e:
@@ -281,10 +321,16 @@ class Adapter(BaseAdapter):
             )
 
     async def _authenticate(
-        self, bot: Bot, ws: WebSocket, shard: tuple[int, int]
+        self,
+        bot: Bot,
+        ws: WebSocket,
+        shard: tuple[int, int],
+        state: _ConnectionState | None = None,
     ) -> Literal[True] | None:
         """鉴权连接"""
-        if not bot.ready:
+        if state is None:
+            state = _ConnectionState()
+        if not state.ready:
             payload = type_validate_python(
                 Identify,
                 {
@@ -306,8 +352,8 @@ class Adapter(BaseAdapter):
                 {
                     "data": {
                         "token": await bot._get_authorization_header(),
-                        "session_id": bot.session_id,
-                        "seq": bot.sequence,
+                        "session_id": state.session_id,
+                        "seq": state.sequence if state.sequence is not None else 0,
                     }
                 },
             )
@@ -325,10 +371,10 @@ class Adapter(BaseAdapter):
             return
 
         ready_event = None
-        if not bot.ready:
+        if isinstance(payload, Identify):
             # https://bot.q.qq.com/wiki/develop/api/gateway/reference.html#_2-%E9%89%B4%E6%9D%83%E8%BF%9E%E6%8E%A5
             # 鉴权成功之后，后台会下发一个 Ready Event
-            payload = await self.receive_payload(bot, ws)
+            payload = await self.receive_payload(bot, ws, state)
             if isinstance(payload, InvalidSession):
                 log(
                     "WARNING",
@@ -353,6 +399,9 @@ class Adapter(BaseAdapter):
                 return
 
             bot.on_ready(ready_event)
+            state.session_id = ready_event.session_id
+            if state.sequence is None:
+                state.sequence = payload.sequence
 
         # only connect for single shard
         if bot.self_id not in self.bots:
@@ -369,22 +418,38 @@ class Adapter(BaseAdapter):
 
         return True
 
-    async def _heartbeat(self, bot: Bot, ws: WebSocket, heartbeat_interval: int):
+    async def _heartbeat(
+        self,
+        bot: Bot,
+        ws: WebSocket,
+        heartbeat_interval: int,
+        state: _ConnectionState | None = None,
+    ):
         """心跳"""
+        if state is None:
+            state = _ConnectionState(session_id=bot._session_id, sequence=bot._sequence)
         while True:
-            if bot.ready:
-                log("TRACE", f"Heartbeat {bot.sequence}")
-                payload = type_validate_python(Heartbeat, {"data": bot.sequence})
+            if state.ready:
+                log("TRACE", f"Heartbeat {state.sequence}")
+                payload = type_validate_python(Heartbeat, {"data": state.sequence})
                 try:
                     await ws.send(self.payload_to_json(payload))
                 except Exception as e:
                     log("WARNING", "Error while sending heartbeat, Ignored!", e)
             await asyncio.sleep(heartbeat_interval / 1000)
 
-    async def _loop(self, bot: Bot, ws: WebSocket):
+    async def _loop(
+        self,
+        bot: Bot,
+        ws: WebSocket,
+        state: _ConnectionState | None = None,
+        shard: tuple[int, int] = (0, 1),
+    ):
         """接收并处理事件"""
+        if state is None:
+            state = _ConnectionState(session_id=bot._session_id, sequence=bot._sequence)
         while True:
-            payload = await self.receive_payload(bot, ws)
+            payload = await self.receive_payload(bot, ws, state)
             log(
                 "TRACE",
                 f"Received payload: {escape_tag(repr(payload))}",
@@ -401,7 +466,9 @@ class Adapter(BaseAdapter):
                 )
                 break
             elif isinstance(payload, InvalidSession):
-                bot.reset()
+                state.reset()
+                if shard[1] == 1:
+                    bot.reset()
                 log(
                     "ERROR",
                     "Received invalid session event from server. Try to reconnect...",
@@ -413,8 +480,13 @@ class Adapter(BaseAdapter):
                     f"Unknown payload from server: {escape_tag(repr(payload))}",
                 )
 
-    async def receive_payload(self, bot: Bot, ws: WebSocket) -> Payload:
-        return self.data_to_payload(bot, await ws.receive())
+    async def receive_payload(
+        self,
+        bot: Bot,
+        ws: WebSocket,
+        state: _ConnectionState | None = None,
+    ) -> Payload:
+        return self.data_to_payload(bot, await ws.receive(), state)
 
     async def _handle_http(self, request: Request) -> Response:
         bot_id = request.headers.get("X-Bot-Appid")
@@ -557,10 +629,16 @@ class Adapter(BaseAdapter):
         return URL(str(self.qq_config.qq_api_base))
 
     @staticmethod
-    def data_to_payload(bot: Bot, data: str | bytes) -> Payload:
+    def data_to_payload(
+        bot: Bot,
+        data: str | bytes,
+        state: _ConnectionState | None = None,
+    ) -> Payload:
         payload = type_validate_json(PayloadType, data)
         if isinstance(payload, Dispatch):
             bot.on_dispatch(payload)
+            if state is not None and payload.sequence is not None:
+                state.sequence = payload.sequence
         return payload
 
     @staticmethod
