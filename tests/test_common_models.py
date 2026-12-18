@@ -114,15 +114,43 @@ def test_button_label_and_modal_limits():
 
 def test_button_requires_documented_fields():
     with pytest.raises(ValueError, match=r"(?i)required"):
-        RenderData(label="a")  # type: ignore[call-arg]
+        RenderData()  # type: ignore[call-arg]
     with pytest.raises(ValueError, match=r"(?i)required"):
-        Action(type=0, permission=Permission(type=0))  # type: ignore[call-arg]
-    with pytest.raises(ValueError, match=r"(?i)required"):
-        Action(type=0, unsupport_tips="兼容文本")  # type: ignore[call-arg]
+        Action(type=0)  # type: ignore[call-arg]
     with pytest.raises(ValueError, match="0-3"):
         Permission(type=4)
     with pytest.raises(ValueError, match="0/1/2"):
         Action(type=3, permission=Permission(type=0), unsupport_tips="x")
+
+
+def test_keyboard_accepts_send_doc_example_without_optional_fields():
+    keyboard = type_validate_python(
+        MessageKeyboard,
+        {
+            "content": {
+                "rows": [
+                    {
+                        "buttons": [
+                            {
+                                "id": "btn_signin",
+                                "render_data": {"label": "签到", "style": 1},
+                                "action": {
+                                    "type": 2,
+                                    "permission": {"type": 2},
+                                    "data": "/签到",
+                                    "enter": True,
+                                },
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+    )
+
+    button = keyboard.content.rows[0].buttons[0]
+    assert button.render_data.visited_label is None
+    assert button.action.unsupport_tips is None
 
 
 def test_modal_content_must_not_contain_url():
