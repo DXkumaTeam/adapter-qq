@@ -48,7 +48,8 @@ class Dispatch(Payload):
 
 class Heartbeat(Payload):
     opcode: Literal[Opcode.HEARTBEAT] = Field(Opcode.HEARTBEAT)
-    data: int
+    # 首次连接尚无事件时文档允许传 null
+    data: int | None
 
 
 class IdentifyData(BaseModel):
