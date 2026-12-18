@@ -9,17 +9,17 @@ class Intents(BaseModel):
     guilds: bool = True
     guild_members: bool = True
     guild_messages: bool = False
-    guild_message_reactions: bool = True
+    guild_message_reactions: bool = False
     direct_message: bool = False
     open_forum_event: bool = False
     audio_live_member: bool = False
     group_members: bool = False
     c2c_group_at_messages: bool = False
     interaction: bool = False
-    message_audit: bool = True
+    message_audit: bool = False
     forum_event: bool = False
     audio_action: bool = False
-    at_messages: bool = True
+    at_messages: bool = False
 
     if PYDANTIC_V2:
         model_config: ConfigDict = ConfigDict(extra="forbid")

@@ -33,3 +33,16 @@ def test_custom_gateway_url_from_url():
 def test_custom_gateway_url_invalid(value: str):
     with pytest.raises(ValidationError):
         type_validate_python(Config, {"qq_custom_gateway_url": value})
+
+
+def test_intent_defaults_only_include_basic_events():
+    from nonebot.adapters.qq.config import Intents
+
+    intents = Intents()
+    assert intents.guilds is True
+    assert intents.guild_members is True
+    assert intents.guild_messages is False
+    assert intents.guild_message_reactions is False
+    assert intents.message_audit is False
+    assert intents.at_messages is False
+    assert intents.to_int() == (1 << 0) | (1 << 1)
