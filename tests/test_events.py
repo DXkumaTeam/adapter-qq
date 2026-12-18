@@ -5,7 +5,11 @@ from nonebot.adapters.qq.event import (
     AudioOrLiveChannelMemberEnterEvent,
     AudioOrLiveChannelMemberExitEvent,
     ChannelCreateEvent,
+    ForumPostCreateEvent,
+    ForumReplyCreateEvent,
+    ForumThreadCreateEvent,
     FriendAddEvent,
+    FriendDelEvent,
     GroupAddRobotEvent,
     GroupBotPermissionChangeEvent,
     GroupBotProactiveMsgChangeEvent,
@@ -330,6 +334,107 @@ def test_new_group_events_dispatch_from_payload():
         )
     )
     assert isinstance(event, GroupMemberRoleChangeEvent)
+
+
+def test_forum_events_parse_doc_examples():
+    thread = type_validate_python(
+        ForumThreadCreateEvent,
+        {
+            "event_id": "E1",
+            "guild_id": 47129941624960822,
+            "channel_id": 1661124,
+            "author_id": 144115218182563108,
+            "thread_info": {
+                "thread_id": "T1",
+                "title": [{"type": 1, "text_info": {"text": "Test"}}],
+                "content": [
+                    {"type": 1, "text_info": {"text": "tencent"}},
+                    {
+                        "type": 5,
+                        "channel_info": {
+                            "channel_id": 1505272,
+                            "channel_name": "#隐私子频道",
+                        },
+                    },
+                    {
+                        "type": 3,
+                        "url_info": {
+                            "url": "https://apple.com",
+                            "display_text": "Apple",
+                        },
+                    },
+                ],
+                "date_time": "2021-12-30T15:17:34+08:00",
+            },
+        },
+    )
+    assert thread.guild_id == "47129941624960822"
+    assert thread.thread_info.title.rich_objects is not None
+    assert len(thread.thread_info.content.rich_objects or []) == 3
+
+    post = type_validate_python(
+        ForumPostCreateEvent,
+        {
+            "event_id": "E2",
+            "guild_id": "47129941624960822",
+            "channel_id": "1661124",
+            "author_id": "144115218182563108",
+            "post_info": {
+                "thread_id": "T1",
+                "post_id": "P1",
+                "content": [
+                    {"type": 1, "text_info": {"text": "test"}},
+                    {"type": 4, "emoji_info": {"id": 109, "type": "1"}},
+                ],
+                "date_time": "2021-12-30T15:17:34+08:00",
+            },
+        },
+    )
+    assert post.post_info.post_id == "P1"
+
+    reply = type_validate_python(
+        ForumReplyCreateEvent,
+        {
+            "event_id": "E3",
+            "guild_id": 47129941624960822,
+            "channel_id": 1661124,
+            "author_id": 144115218182563108,
+            "reply_info": {
+                "thread_id": "T1",
+                "post_id": "P1",
+                "reply_id": "R1",
+                "content": [{"type": 1, "text_info": {"text": "Apple"}}],
+                "date_time": "2021-12-30T15:17:34+08:00",
+            },
+        },
+    )
+    assert reply.reply_info.reply_id == "R1"
+
+
+def test_audio_event_without_timestamp_parses():
+    event = type_validate_python(
+        AudioOrLiveChannelMemberEnterEvent,
+        {
+            "guild_id": "GUILD",
+            "channel_id": "CHANNEL",
+            "channel_type": 2,
+            "user_id": "USER",
+        },
+    )
+    assert event.timestamp is None
+
+
+def test_friend_del_keeps_author_union_openid():
+    event = type_validate_python(
+        FriendDelEvent,
+        {
+            "openid": "USER",
+            "timestamp": 1784570524,
+            "author": {"union_openid": "UNION"},
+        },
+    )
+    assert event.author is not None
+    assert event.author.union_openid == "UNION"
 
 
 def test_audio_channel_member_events_are_registered():

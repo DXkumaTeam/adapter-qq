@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import IntEnum
 import json
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 
 from nonebot.compat import (
     PYDANTIC_V2,
@@ -371,8 +371,64 @@ class Paragraph(BaseModel):
     props: ParagraphProps | None = None
 
 
+class RichTextInfo(BaseModel):
+    text: str | None = None
+
+
+class RichAtInfo(BaseModel):
+    type: int | None = None
+    user_info: dict[str, Any] | None = None
+    role_info: dict[str, Any] | None = None
+    guild_info: dict[str, Any] | None = None
+
+
+class RichURLInfo(BaseModel):
+    url: str
+    display_text: str | None = None
+
+
+class RichEmojiInfo(BaseModel):
+    id: str | int | None = None
+    type: str | int | None = None
+    name: str | None = None
+    url: str | None = None
+
+
+class RichChannelInfo(BaseModel):
+    channel_id: str | int
+    channel_name: str | None = None
+
+
+class RichObject(BaseModel):
+    """论坛事件示例里的富文本元素（与 RichText.paragraphs 并存）。"""
+
+    type: int
+    text_info: RichTextInfo | None = None
+    at_info: RichAtInfo | None = None
+    url_info: RichURLInfo | None = None
+    emoji_info: RichEmojiInfo | None = None
+    channel_info: RichChannelInfo | None = None
+
+
 class RichText(BaseModel):
     paragraphs: list[Paragraph] | None = None
+    rich_objects: list[RichObject] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize(cls, value: Any):
+        if isinstance(value, list):
+            return {"rich_objects": value}
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except json.JSONDecodeError:
+                # 文档字段表把 content 描述为普通字符串，按单个文本元素处理
+                return {"rich_objects": [{"type": 1, "text_info": {"text": value}}]}
+            if isinstance(parsed, list):
+                return {"rich_objects": parsed}
+            return parsed
+        return value
 
 
 class ThreadObjectInfo(BaseModel):
@@ -380,11 +436,16 @@ class ThreadObjectInfo(BaseModel):
     content: RichText
     date_time: datetime
 
+    @field_validator("thread_id", mode="before")
+    @classmethod
+    def coerce_thread_id(cls, v: Any):
+        return str(v) if isinstance(v, int) else v
+
     @field_validator("content", mode="before")
     @classmethod
     def parse_content(cls, v):
-        if isinstance(v, str):
-            return type_validate_python(RichText, json.loads(v))
+        if isinstance(v, (str, list)):
+            return type_validate_python(RichText, v)
         return v
 
 
@@ -392,18 +453,18 @@ _T_Title = TypeVar("_T_Title", str, RichText)
 
 
 class ThreadInfo(ThreadObjectInfo, GenericModel, Generic[_T_Title]):
-    # 事件推送拿到的title实际上是RichText的JSON字符串，而API调用返回的title是普通文本
+    # 事件推送拿到的title可能是RichText JSON字符串或 RichObject 列表，
+    # API 调用返回的 title 是普通文本
     title: _T_Title
 
     @field_validator("title", mode="before")
     @classmethod
     def parse_title(cls, v):
         if (
-            isinstance(v, str)
-            and next(f for f in model_fields(cls) if f.name == "title").annotation
+            next(f for f in model_fields(cls) if f.name == "title").annotation
             is RichText
         ):
-            return type_validate_python(RichText, json.loads(v))
+            return type_validate_python(RichText, v)
         return v
 
 
@@ -411,6 +472,12 @@ class ForumSourceInfo(BaseModel):
     guild_id: str
     channel_id: str
     author_id: str
+
+    @field_validator("guild_id", "channel_id", "author_id", mode="before")
+    @classmethod
+    def coerce_ids(cls, v: Any):
+        # 事件示例里这些 id 有时是未加引号的整数
+        return str(v) if isinstance(v, int) else v
 
 
 class Thread(ForumSourceInfo, GenericModel, Generic[_T_Title]):
@@ -420,6 +487,11 @@ class Thread(ForumSourceInfo, GenericModel, Generic[_T_Title]):
 class PostInfo(ThreadObjectInfo):
     post_id: str
 
+    @field_validator("post_id", mode="before")
+    @classmethod
+    def coerce_post_id(cls, v: Any):
+        return str(v) if isinstance(v, int) else v
+
 
 class Post(ForumSourceInfo):
     post_info: PostInfo
@@ -428,6 +500,11 @@ class Post(ForumSourceInfo):
 class ReplyInfo(ThreadObjectInfo):
     post_id: str
     reply_id: str
+
+    @field_validator("post_id", "reply_id", mode="before")
+    @classmethod
+    def coerce_ids(cls, v: Any):
+        return str(v) if isinstance(v, int) else v
 
 
 class Reply(ForumSourceInfo):
@@ -447,6 +524,11 @@ class ForumAuditResult(ForumSourceInfo):
     type: ForumAuditType
     result: int | None = None
     err_msg: str | None = None
+
+    @field_validator("thread_id", "post_id", "reply_id", mode="before")
+    @classmethod
+    def coerce_ids(cls, v: Any):
+        return str(v) if isinstance(v, int) else v
 
 
 class GetThreadsListReturn(BaseModel):
@@ -556,7 +638,13 @@ __all__ = [
     "RemindType",
     "Reply",
     "ReplyInfo",
+    "RichAtInfo",
+    "RichChannelInfo",
+    "RichEmojiInfo",
+    "RichObject",
     "RichText",
+    "RichTextInfo",
+    "RichURLInfo",
     "Role",
     "Schedule",
     "SessionStartLimit",
