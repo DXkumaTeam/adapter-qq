@@ -42,8 +42,10 @@ class GroupMentionUser(BaseModel):
 
 
 class GroupMentionEveryone(BaseModel):
+    # 文档 GroupMentionsUser 是单结构，scope=all|single；按 scope 拆分成两个
+    # 模型，is_you 按文档为普通布尔值，不强制 True
     scope: Literal["all"]
-    is_you: Literal[True]
+    is_you: bool
     username: str
     member_nickname: str | None = None
     id: str | None = None
