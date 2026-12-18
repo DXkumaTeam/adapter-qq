@@ -63,7 +63,7 @@ Intent 仅对 WebSocket 连接方式生效。以下为所有 Intent 配置项以
   // 频道消息事件
   "guild_messages": false,
   // 频道消息表态事件
-  "guild_message_reactions": true,
+  "guild_message_reactions": false,
   // 频道私信事件
   "direct_message": false,
   // 频道公域论坛事件
@@ -77,13 +77,13 @@ Intent 仅对 WebSocket 连接方式生效。以下为所有 Intent 配置项以
   // 互动事件
   "interaction": false,
   // 频道消息审核事件
-  "message_audit": true,
+  "message_audit": false,
   // 频道私域论坛事件
   "forum_event": false,
   // 频道音频操作事件
   "audio_action": false,
   // 频道@机器人消息事件
-  "at_messages": true
+  "at_messages": false
 }
 ```
 
