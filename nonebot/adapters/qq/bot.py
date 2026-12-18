@@ -2276,7 +2276,11 @@ class Bot(BaseBot):
                         "end_timestamp": (
                             str(end_timestamp) if end_timestamp is not None else None
                         ),
-                        "jump_channel_id": jump_channel_id,
+                        "jump_channel_id": (
+                            str(jump_channel_id)
+                            if jump_channel_id is not None
+                            else None
+                        ),
                         "remind_type": str(remind_type),
                     }
                 )
@@ -2294,7 +2298,7 @@ class Bot(BaseBot):
         description: str | None = None,
         start_timestamp: int | datetime | None = None,
         end_timestamp: int | datetime | None = None,
-        jump_channel_id: int | None = None,
+        jump_channel_id: str | None = None,
         remind_type: RemindType | int | None = None,
     ) -> Schedule:
         if isinstance(start_timestamp, datetime):
@@ -2321,7 +2325,11 @@ class Bot(BaseBot):
                         "end_timestamp": (
                             str(end_timestamp) if end_timestamp is not None else None
                         ),
-                        "jump_channel_id": jump_channel_id,
+                        "jump_channel_id": (
+                            str(jump_channel_id)
+                            if jump_channel_id is not None
+                            else None
+                        ),
                         "remind_type": (
                             str(remind_type) if remind_type is not None else None
                         ),
@@ -2572,12 +2580,12 @@ class Bot(BaseBot):
     # Interaction API
     @API
     async def put_interaction(
-        self, *, interaction_id: str, code: Literal[0, 1, 2, 3, 4, 5]
+        self, *, interaction_id: str, code: Literal[0, 1, 2, 3, 4, 5] | None = None
     ) -> None:
         request = Request(
             "PUT",
             self.adapter.get_api_base().joinpath("interactions", interaction_id),
-            json={"code": code},
+            json=exclude_none({"code": code}),
         )
         return await self._request(request)
 
