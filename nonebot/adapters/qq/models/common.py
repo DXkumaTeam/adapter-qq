@@ -87,11 +87,15 @@ class MessageMarkdown(BaseModel):
 
     @model_validator(mode="after")
     def check_template_or_content(self):
+        if self.template_id is not None and self.custom_template_id is not None:
+            raise ValueError("template_id 与 custom_template_id 二选一")
         has_template = (
             self.template_id is not None or self.custom_template_id is not None
         )
         if has_template and self.content is not None:
             raise ValueError("template_id/custom_template_id 与 content 互斥")
+        if self.content is not None and self.params is not None:
+            raise ValueError("content 与 params 互斥")
         if not has_template and self.content is None:
             raise ValueError("template_id/custom_template_id 与 content 必须提供一个")
         return self
