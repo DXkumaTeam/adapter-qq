@@ -1254,6 +1254,8 @@ def test_markdown_rejects_conflicting_template_fields():
 def test_keyboard_requires_exactly_one_payload():
     with pytest.raises(ValueError, match="只能提供一个"):
         type_validate_python(MessageKeyboard, {})
+    with pytest.raises(ValueError, match="只能提供一个"):
+        type_validate_python(MessageKeyboard, {"id": "1", "content": {"rows": []}})
 
 
 def test_input_notify_rejects_seconds_over_60():
@@ -1529,6 +1531,24 @@ def test_sub_menu_name_counts_chinese_as_two():
     SubMenuItem(name="一二三四五六七")
     with pytest.raises(ValueError, match="1-14"):
         SubMenuItem(name="一二三四五六七八")
+
+
+def test_sub_menu_type_requires_matching_field():
+    SubMenuItem(type="send_message", name="发送", send_message="hi")
+    SubMenuItem(type="link", name="链接", link="https://example.com")
+    with pytest.raises(ValueError, match="send_message"):
+        SubMenuItem(type="send_message", name="发送")
+    with pytest.raises(ValueError, match="link"):
+        SubMenuItem(type="link", name="链接")
+
+
+def test_group_action_requires_single_group_source_within_limit():
+    with pytest.raises(ValueError, match="二选一"):
+        GroupAction(op="add")
+    with pytest.raises(ValueError, match="二选一"):
+        GroupAction(op="add", group_openids=["GROUP"], group_ids=[1])
+    with pytest.raises(ValueError, match="100"):
+        GroupAction(op="add", group_openids=[f"GROUP{i}" for i in range(101)])
 
 
 def test_panel_item_and_remark_limits():
