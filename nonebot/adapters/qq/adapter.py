@@ -64,10 +64,10 @@ def _is_qq_error_close_code(code: int | None) -> bool:
 class _ConnectionState:
     """单个 WebSocket 连接的会话状态，分片时各连接独立维护。"""
 
+    shard: tuple[int, int]
+    single_connection: bool
     session_id: str | None = None
     sequence: int | None = None
-    shard: tuple[int, int] = (0, 1)
-    single_connection: bool = True
 
     @property
     def ready(self) -> bool:
@@ -245,7 +245,7 @@ class Adapter(BaseAdapter):
 
                     try:
                         # hello
-                        heartbeat_interval = await self._hello(bot, ws)
+                        heartbeat_interval = await self._hello(bot, ws, state)
                         if heartbeat_interval is None:
                             await asyncio.sleep(RECONNECT_INTERVAL)
                             continue
@@ -314,10 +314,15 @@ class Adapter(BaseAdapter):
 
             await asyncio.sleep(RECONNECT_INTERVAL)
 
-    async def _hello(self, bot: Bot, ws: WebSocket) -> int | None:
+    async def _hello(
+        self,
+        bot: Bot,
+        ws: WebSocket,
+        state: _ConnectionState,
+    ) -> int | None:
         """接收并处理服务器的 Hello 事件"""
         try:
-            payload = await self.receive_payload(bot, ws)
+            payload = await self.receive_payload(bot, ws, state)
             assert isinstance(payload, Hello), (
                 f"Received unexpected payload: {payload!r}"
             )
@@ -486,7 +491,7 @@ class Adapter(BaseAdapter):
         self,
         bot: Bot,
         ws: WebSocket,
-        state: _ConnectionState | None = None,
+        state: _ConnectionState,
     ) -> Payload:
         return self.data_to_payload(bot, await ws.receive(), state)
 

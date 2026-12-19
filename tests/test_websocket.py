@@ -76,7 +76,7 @@ async def test_gateway_request_disables_receive_timeout():
         adapter._forward_ws(
             bot,
             URL("wss://api.bot.qq.com/websocket"),
-            _ConnectionState(shard=(0, 1)),
+            _ConnectionState(shard=(0, 1), single_connection=True),
         )
     )
 
@@ -149,6 +149,20 @@ def _make_bot(adapter: Adapter) -> Bot:
     return bot
 
 
+GATEWAY_URL = URL("wss://api.bot.qq.com/websocket")
+
+
+async def _run_forward_ws(
+    adapter: Adapter,
+    bot: Bot,
+    state: _ConnectionState,
+) -> None:
+    await asyncio.wait_for(
+        adapter._forward_ws(bot, GATEWAY_URL, state),
+        timeout=1,
+    )
+
+
 @pytest.mark.asyncio
 async def test_sharded_connection_identifies_even_if_bot_ready():
     adapter = _make_adapter(lambda: None)
@@ -167,7 +181,8 @@ async def test_sharded_connection_identifies_even_if_bot_ready():
     )
     ws = ScriptedWebSocket([READY_PAYLOAD])
 
-    result = await adapter._authenticate(bot, ws, _ConnectionState(shard=(1, 2)))  # type: ignore[arg-type]
+    state = _ConnectionState(shard=(1, 2), single_connection=True)
+    result = await adapter._authenticate(bot, ws, state)  # type: ignore[arg-type]
 
     assert result is True
     assert ws.sent[0]["op"] == 2
@@ -178,7 +193,12 @@ async def test_sharded_connection_identifies_even_if_bot_ready():
 async def test_connection_resume_uses_its_own_state():
     adapter = _make_adapter(lambda: None)
     bot = _make_bot(adapter)
-    state = _ConnectionState(session_id="SESSION_1", sequence=42, shard=(1, 2))
+    state = _ConnectionState(
+        session_id="SESSION_1",
+        sequence=42,
+        shard=(1, 2),
+        single_connection=True,
+    )
     ws = ScriptedWebSocket([])
 
     result = await adapter._authenticate(bot, ws, state)  # type: ignore[arg-type]
@@ -202,13 +222,10 @@ async def test_fatal_close_code_stops_reconnecting(monkeypatch):
     adapter = _make_adapter(lambda: ws)
     bot = _make_bot(adapter)
 
-    await asyncio.wait_for(
-        adapter._forward_ws(
-            bot,
-            URL("wss://api.bot.qq.com/websocket"),
-            _ConnectionState(shard=(0, 1)),
-        ),
-        timeout=1,
+    await _run_forward_ws(
+        adapter,
+        bot,
+        _ConnectionState(shard=(0, 1), single_connection=True),
     )
 
     # 只发过一次 Identify，没有再重连
@@ -229,26 +246,22 @@ async def test_non_resumable_close_resets_state(monkeypatch, close_code):
     second_ws = ScriptedWebSocket(
         [
             json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}}),
-            READY_PAYLOAD,
             WebSocketClosed(4915),
         ]
     )
     sockets = [first_ws, second_ws]
     adapter = _make_adapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
+    state = _ConnectionState(shard=(1, 2), single_connection=True)
 
-    await asyncio.wait_for(
-        adapter._forward_ws(
-            bot,
-            URL("wss://api.bot.qq.com/websocket"),
-            _ConnectionState(shard=(0, 1)),
-        ),
-        timeout=1,
-    )
+    await _run_forward_ws(adapter, bot, state)
 
-    # 第一次 Identify 后遇到 4007：不能 Resume，重连后重新发送 Identify
+    # 第一次 Identify 后遇到 4006/4007：不能 Resume，重连后重新发送 Identify，
+    # 同时连接状态与单连接 bot 会话都被清理
     assert first_ws.sent[0]["op"] == 2
     assert second_ws.sent[0]["op"] == 2
+    assert not state.ready
+    assert not bot.ready
 
 
 @pytest.mark.asyncio
@@ -265,13 +278,10 @@ async def test_resumable_close_reconnects_with_resume(monkeypatch, close_code):
     adapter = _make_adapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
 
-    await asyncio.wait_for(
-        adapter._forward_ws(
-            bot,
-            URL("wss://api.bot.qq.com/websocket"),
-            _ConnectionState(shard=(0, 1)),
-        ),
-        timeout=1,
+    await _run_forward_ws(
+        adapter,
+        bot,
+        _ConnectionState(shard=(0, 1), single_connection=True),
     )
 
     assert [p["op"] for p in first_ws.sent] == [2]
@@ -316,8 +326,10 @@ async def test_heartbeat_uses_own_state_and_sends_null_sequence():
     adapter = _make_adapter(lambda: None)
     ws_a = ScriptedWebSocket([])
     ws_b = ScriptedWebSocket([])
-    state_a = _ConnectionState(session_id="A", sequence=7, shard=(0, 2))
-    state_b = _ConnectionState(session_id="B", shard=(1, 2))
+    state_a = _ConnectionState(
+        session_id="A", sequence=7, shard=(0, 2), single_connection=False
+    )
+    state_b = _ConnectionState(session_id="B", shard=(1, 2), single_connection=False)
     tasks = [
         asyncio.create_task(adapter._heartbeat(ws_a, 1000, state_a)),
         asyncio.create_task(adapter._heartbeat(ws_b, 1000, state_b)),
@@ -346,10 +358,7 @@ async def test_manual_shard_single_connection_disconnects_on_fatal_close(monkeyp
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(1, 2), single_connection=True)
 
-    await asyncio.wait_for(
-        adapter._forward_ws(bot, URL("wss://api.bot.qq.com/websocket"), state),
-        timeout=1,
-    )
+    await _run_forward_ws(adapter, bot, state)
 
     assert "BOT" not in adapter.bots
 
@@ -407,3 +416,50 @@ async def test_run_bot_websocket_manual_shard_disconnects_on_fatal_close(monkeyp
 
     assert ws.sent[0]["d"]["shard"] == [1, 2]
     assert "BOT" not in adapter.bots
+
+
+@pytest.mark.asyncio
+async def test_run_bot_websocket_sharded_keeps_bot_connected(monkeypatch):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    real_sleep = asyncio.sleep
+
+    async def skip_shard_delay(delay):
+        if delay == 1:
+            return
+        await real_sleep(delay)
+
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.asyncio.sleep", skip_shard_delay)
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    first_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4006)])
+    reconnect_ws = ScriptedWebSocket([hello, WebSocketClosed(4915)])
+    other_shard_ws = ScriptedWebSocket([hello, WebSocketClosed(4915)])
+    all_sockets = [first_ws, reconnect_ws, other_shard_ws]
+    sockets = list(all_sockets)
+    adapter = _make_adapter(lambda: sockets.pop(0))
+    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
+        qq_custom_gateway_url=None
+    )
+    gateway_info = SimpleNamespace(
+        url="wss://api.bot.qq.com/websocket",
+        shards=2,
+        session_start_limit=SimpleNamespace(remaining=1, max_concurrency=1),
+    )
+    monkeypatch.setattr(Bot, "shard_url_get", AsyncMock(return_value=gateway_info))
+    monkeypatch.setattr(
+        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
+    )
+    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
+
+    await adapter.run_bot_websocket(bot_info)
+    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
+
+    # 两个分片各自 Identify；4006 后重置连接状态重新 Identify（非 Resume）
+    assert [socket.sent[0]["op"] for socket in all_sockets] == [2, 2, 2]
+    assert sorted(socket.sent[0]["d"]["shard"] for socket in all_sockets) == [
+        [0, 2],
+        [0, 2],
+        [1, 2],
+    ]
+    # 多分片不会因为单个连接关闭而重置 bot 会话或断开 bot
+    assert "BOT" in adapter.bots
+    assert adapter.bots["BOT"].session_id == "SESSION_1"
