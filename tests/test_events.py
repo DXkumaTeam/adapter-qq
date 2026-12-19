@@ -1,3 +1,5 @@
+import json
+
 from nonebot.compat import type_validate_python
 
 from nonebot.adapters.qq import Adapter
@@ -23,7 +25,7 @@ from nonebot.adapters.qq.event import (
     InteractionCreateEvent,
     SubscribeMessageStatusEvent,
 )
-from nonebot.adapters.qq.models import Dispatch, GroupInfoReturn
+from nonebot.adapters.qq.models import Dispatch, GetThreadsListReturn, GroupInfoReturn
 
 
 def _group_message() -> dict:
@@ -409,6 +411,90 @@ def test_forum_events_parse_doc_examples():
         },
     )
     assert reply.reply_info.reply_id == "R1"
+
+
+def test_forum_rich_text_handles_json_and_plain_strings():
+    for value in ["2024", "true", "null", '"quoted"', "[1,2]", "{}", "普通文本"]:
+        event = type_validate_python(
+            ForumThreadCreateEvent,
+            {
+                "event_id": "E1",
+                "guild_id": "G",
+                "channel_id": "C",
+                "author_id": "A",
+                "thread_info": {
+                    "thread_id": "T1",
+                    "title": value,
+                    "content": value,
+                    "date_time": "2021-12-30T15:17:34+08:00",
+                },
+            },
+        )
+        assert event.thread_info.title.rich_objects[0].text_info.text == value
+        assert event.thread_info.content.rich_objects[0].text_info.text == value
+
+    paragraphs = json.dumps(
+        {"paragraphs": [{"elems": [{"text": {"text": "parsed"}, "type": 1}]}]}
+    )
+    rich_objects = json.dumps([{"type": 1, "text_info": {"text": "from-json"}}])
+    event = type_validate_python(
+        ForumThreadCreateEvent,
+        {
+            "event_id": "E2",
+            "guild_id": "G",
+            "channel_id": "C",
+            "author_id": "A",
+            "thread_info": {
+                "thread_id": "T2",
+                "title": rich_objects,
+                "content": paragraphs,
+                "date_time": "2021-12-30T15:17:34+08:00",
+            },
+        },
+    )
+    assert event.thread_info.title.rich_objects[0].text_info.text == "from-json"
+    assert event.thread_info.content.paragraphs[0].elems[0].text.text == "parsed"
+
+
+def test_thread_list_api_keeps_plain_title_and_json_content():
+    result = type_validate_python(
+        GetThreadsListReturn,
+        {
+            "is_finish": 1,
+            "threads": [
+                {
+                    "guild_id": "75827011639035987",
+                    "channel_id": "2324603",
+                    "author_id": "144115218680332809",
+                    "thread_info": {
+                        "thread_id": "B_5910136270030100",
+                        "title": "帖子标题1",
+                        "content": json.dumps(
+                            {
+                                "paragraphs": [
+                                    {
+                                        "elems": [
+                                            {
+                                                "text": {"text": "正文"},
+                                                "type": 1,
+                                            }
+                                        ],
+                                        "props": {},
+                                    }
+                                ]
+                            }
+                        ),
+                        "date_time": "2022-02-21T12:08:57+08:00",
+                    },
+                }
+            ],
+        },
+    )
+
+    info = result.threads[0].thread_info
+    assert isinstance(info.title, str)
+    assert info.title == "帖子标题1"
+    assert info.content.paragraphs[0].elems[0].text.text == "正文"
 
 
 def test_audio_event_without_timestamp_parses():

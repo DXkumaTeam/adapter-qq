@@ -23,6 +23,41 @@ else:
 T = TypeVar("T")
 
 
+def _str_if_int(v: Any) -> Any:
+    """事件示例里部分 ID 是未加引号的整数，统一转成字符串。"""
+    return str(v) if isinstance(v, int) else v
+
+
+def _plain_rich_text(value: str) -> dict[str, Any]:
+    return {"rich_objects": [{"type": 1, "text_info": {"text": value}}]}
+
+
+def _normalize_rich_text(value: Any) -> Any:
+    """把文档里的富文本输入统一成 RichText 字典。
+
+    事件示例可能是 RichObject 列表；API 返回可能是普通字符串或 RichText
+    JSON 字符串。只有结构像 RichText/RichObject 的 JSON 才按富文本解析，
+    其余 JSON 标量（如 "2024"、"true"、'"quoted"'）按普通文本处理。
+    """
+    if isinstance(value, list):
+        return {"rich_objects": value}
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return _plain_rich_text(value)
+        if isinstance(parsed, dict) and (
+            "paragraphs" in parsed or "rich_objects" in parsed
+        ):
+            return parsed
+        if isinstance(parsed, list) and all(
+            isinstance(item, dict) and "type" in item for item in parsed
+        ):
+            return {"rich_objects": parsed}
+        return _plain_rich_text(value)
+    return value
+
+
 def _parse_unix_timestamp(v: Any, *, milliseconds: bool) -> Any:
     """解析文档里的数字时间戳字符串；pydantic v1 不接受 datetime 字段数字字符串"""
     if isinstance(v, bool) or v is None:
@@ -446,18 +481,7 @@ class RichText(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def normalize(cls, value: Any):
-        if isinstance(value, list):
-            return {"rich_objects": value}
-        if isinstance(value, str):
-            try:
-                parsed = json.loads(value)
-            except json.JSONDecodeError:
-                # 文档字段表把 content 描述为普通字符串，按单个文本元素处理
-                return {"rich_objects": [{"type": 1, "text_info": {"text": value}}]}
-            if isinstance(parsed, list):
-                return {"rich_objects": parsed}
-            return parsed
-        return value
+        return _normalize_rich_text(value)
 
 
 class ThreadObjectInfo(BaseModel):
@@ -468,13 +492,14 @@ class ThreadObjectInfo(BaseModel):
     @field_validator("thread_id", mode="before")
     @classmethod
     def coerce_thread_id(cls, v: Any):
-        return str(v) if isinstance(v, int) else v
+        return _str_if_int(v)
 
     @field_validator("content", mode="before")
     @classmethod
     def parse_content(cls, v):
         if isinstance(v, (str, list)):
-            return type_validate_python(RichText, v)
+            # 先转成 dict，pydantic v1 的 parse_obj_as(BaseModel, ...) 不接受 list/str
+            return type_validate_python(RichText, _normalize_rich_text(v))
         return v
 
 
@@ -493,6 +518,8 @@ class ThreadInfo(ThreadObjectInfo, GenericModel, Generic[_T_Title]):
             next(f for f in model_fields(cls) if f.name == "title").annotation
             is RichText
         ):
+            if isinstance(v, (str, list)):
+                v = _normalize_rich_text(v)
             return type_validate_python(RichText, v)
         return v
 
@@ -505,8 +532,7 @@ class ForumSourceInfo(BaseModel):
     @field_validator("guild_id", "channel_id", "author_id", mode="before")
     @classmethod
     def coerce_ids(cls, v: Any):
-        # 事件示例里这些 id 有时是未加引号的整数
-        return str(v) if isinstance(v, int) else v
+        return _str_if_int(v)
 
 
 class Thread(ForumSourceInfo, GenericModel, Generic[_T_Title]):
@@ -519,7 +545,7 @@ class PostInfo(ThreadObjectInfo):
     @field_validator("post_id", mode="before")
     @classmethod
     def coerce_post_id(cls, v: Any):
-        return str(v) if isinstance(v, int) else v
+        return _str_if_int(v)
 
 
 class Post(ForumSourceInfo):
@@ -533,7 +559,7 @@ class ReplyInfo(ThreadObjectInfo):
     @field_validator("post_id", "reply_id", mode="before")
     @classmethod
     def coerce_ids(cls, v: Any):
-        return str(v) if isinstance(v, int) else v
+        return _str_if_int(v)
 
 
 class Reply(ForumSourceInfo):
@@ -557,7 +583,7 @@ class ForumAuditResult(ForumSourceInfo):
     @field_validator("thread_id", "post_id", "reply_id", mode="before")
     @classmethod
     def coerce_ids(cls, v: Any):
-        return str(v) if isinstance(v, int) else v
+        return _str_if_int(v)
 
 
 class GetThreadsListReturn(BaseModel):
