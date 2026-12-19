@@ -3455,8 +3455,8 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "v2", "groups", group_id, "join_request_list"
             ),
-            # 文档把 cursor/limit 列在“请求体”下，按要求走 JSON body
-            json=exclude_none({"cursor": cursor, "limit": limit}),
+            # 文档字段表写“请求体”但 GET 示例无 body，按 query 发送更稳妥
+            params=exclude_none({"cursor": cursor, "limit": limit}),
         )
         return type_validate_python(JoinRequestListReturn, await self._request(request))
 
@@ -3502,8 +3502,8 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "v2", "groups", "join_approval_strategy"
             ),
-            # 文档把 cursor/limit 列在“请求体”下，示例也带 {}，走 JSON body
-            json=exclude_none({"cursor": cursor, "limit": limit}),
+            # 文档字段表写“请求体”但 GET 示例无 body，按 query 发送更稳妥
+            params=exclude_none({"cursor": cursor, "limit": limit}),
         )
         return type_validate_python(
             JoinApprovalStrategyListReturn, await self._request(request)
@@ -3695,8 +3695,8 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "v2", "groups", group_openid, "member_blacklist"
             ),
-            # 文档把 cursor/limit 列在“请求体”下，按要求走 JSON body
-            json=exclude_none({"cursor": cursor, "limit": limit}),
+            # 文档字段表写“请求体”但 GET 示例无 body，按 query 发送更稳妥
+            params=exclude_none({"cursor": cursor, "limit": limit}),
         )
         return type_validate_python(
             GroupMemberBlacklistReturn, await self._request(request)

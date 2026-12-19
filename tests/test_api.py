@@ -685,7 +685,7 @@ async def test_join_approval_strategy_list_and_whitelist():
     )
 
     result = await bot.get_join_approval_strategies(limit=10)
-    assert adapter.requests[-1].json["limit"] == 10
+    assert adapter.requests[-1].url.query["limit"] == "10"
     assert result.strategies[0].strategy_id == "STRATEGY"
 
     adapter.response_content = {
@@ -1723,14 +1723,14 @@ async def test_group_list_limits():
 
 
 @pytest.mark.asyncio
-async def test_group_member_blacklist_get_uses_json_body():
+async def test_group_member_blacklist_get_uses_query_params():
     bot, adapter = create_bot({"users": [], "next_cursor": ""})
 
     await bot.get_group_member_blacklist(group_openid="GROUP", limit=10)
 
     request = adapter.requests[-1]
-    assert request.json == {"limit": 10}
-    assert not request.url.query
+    assert request.json is None
+    assert request.url.query["limit"] == "10"
 
 
 @pytest.mark.asyncio
@@ -1856,25 +1856,26 @@ async def test_mute_accepts_naive_timestamp_string():
 
 
 @pytest.mark.asyncio
-async def test_join_request_list_uses_json_body():
+async def test_join_request_list_uses_query_params():
     bot, adapter = create_bot({"list": [], "next_cursor": ""})
 
     await bot.get_group_join_request_list(group_id="GROUP", limit=10)
 
     request = adapter.requests[-1]
-    assert request.json == {"limit": 10}
-    assert not request.url.query
+    assert request.json is None
+    assert request.url.query["limit"] == "10"
 
 
 @pytest.mark.asyncio
-async def test_approval_strategy_list_uses_json_body():
+async def test_approval_strategy_list_uses_query_params():
     bot, adapter = create_bot({"strategies": [], "next_cursor": ""})
 
     await bot.get_join_approval_strategies(cursor="CUR", limit=10)
 
     request = adapter.requests[-1]
-    assert request.json == {"cursor": "CUR", "limit": 10}
-    assert not request.url.query
+    assert request.json is None
+    assert request.url.query["cursor"] == "CUR"
+    assert request.url.query["limit"] == "10"
 
 
 @pytest.mark.asyncio
