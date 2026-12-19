@@ -37,7 +37,7 @@ def _normalize_rich_text(value: Any) -> Any:
 
     事件示例可能是 RichObject 列表；API 返回可能是普通字符串或 RichText
     JSON 字符串。只有结构像 RichText/RichObject 的 JSON 才按富文本解析，
-    其余 JSON 标量（如 "2024"、"true"、'"quoted"'）按普通文本处理。
+    其余 JSON 标量（如 "2024"、"true"、'"quoted"'）和空数组按普通文本处理。
     """
     if isinstance(value, list):
         return {"rich_objects": value}
@@ -50,8 +50,10 @@ def _normalize_rich_text(value: Any) -> Any:
             "paragraphs" in parsed or "rich_objects" in parsed
         ):
             return parsed
-        if isinstance(parsed, list) and all(
-            isinstance(item, dict) and "type" in item for item in parsed
+        if (
+            isinstance(parsed, list)
+            and parsed
+            and all(isinstance(item, dict) and "type" in item for item in parsed)
         ):
             return {"rich_objects": parsed}
         return _plain_rich_text(value)
@@ -514,10 +516,15 @@ class ThreadInfo(ThreadObjectInfo, GenericModel, Generic[_T_Title]):
     @field_validator("title", mode="before")
     @classmethod
     def parse_title(cls, v):
-        if (
-            next(f for f in model_fields(cls) if f.name == "title").annotation
-            is RichText
-        ):
+        if PYDANTIC_V2:
+            title_is_rich_text = (
+                next(f for f in model_fields(cls) if f.name == "title").annotation
+                is RichText
+            )
+        else:
+            # pydantic v1 泛型字段的 annotation 是 DeferredType，实际类型在 outer_type_
+            title_is_rich_text = cls.__fields__["title"].outer_type_ is RichText
+        if title_is_rich_text:
             if isinstance(v, (str, list)):
                 v = _normalize_rich_text(v)
             return type_validate_python(RichText, v)

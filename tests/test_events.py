@@ -414,7 +414,16 @@ def test_forum_events_parse_doc_examples():
 
 
 def test_forum_rich_text_handles_json_and_plain_strings():
-    for value in ["2024", "true", "null", '"quoted"', "[1,2]", "{}", "普通文本"]:
+    for value in [
+        "2024",
+        "true",
+        "null",
+        '"quoted"',
+        "[1,2]",
+        "[]",
+        "{}",
+        "普通文本",
+    ]:
         event = type_validate_python(
             ForumThreadCreateEvent,
             {
