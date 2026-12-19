@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, cast
+from typing import TYPE_CHECKING, TypeVar, cast
 from typing_extensions import override
 
 from nonebot.utils import escape_tag
@@ -20,6 +20,8 @@ from .models import (
     FriendAddAuthor,
     FriendAuthor,
     GroupMemberAuthor,
+    GroupMemberRole,
+    GroupRecvMsgSetting,
     Guild,
     JoinRequest,
     Member,
@@ -767,10 +769,6 @@ class GroupMsgReceiveEvent(GroupRobotEvent):
 
 
 # Group Member Event
-GroupMemberRole: TypeAlias = Literal["member", "admin", "owner"]
-GroupRecvMsgSetting: TypeAlias = Literal["all", "only_mention", "mention_and_context"]
-
-
 class GroupMemberEvent(NoticeEvent):
     timestamp: datetime
     group_openid: str
