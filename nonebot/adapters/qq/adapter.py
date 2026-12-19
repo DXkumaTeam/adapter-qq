@@ -49,10 +49,15 @@ from .store import audit_result
 from .utils import API, log
 
 RECONNECT_INTERVAL = 3.0
-# 文档：error-trace/websocket — 仅 4008/4009 可继续 Resume；4006/4007 及其余
-# 错误需重新 Identify；4914/4915 不可再连接
+# 文档：error-trace/websocket — 4008/4009 可继续 Resume；4000~4999 中其余 QQ
+# 错误码需重新 Identify；4914/4915 不可再连接。普通传输层关闭（无码或 <4000）
+# 按文档「断开重连后发 Resume」保留会话。
 WS_RESUMABLE_CLOSE_CODES = frozenset({4008, 4009})
 WS_FATAL_CLOSE_CODES = frozenset({4914, 4915})
+
+
+def _is_qq_error_close_code(code: int | None) -> bool:
+    return code is not None and 4000 <= code <= 4999
 
 
 @dataclass
@@ -61,6 +66,8 @@ class _ConnectionState:
 
     session_id: str | None = None
     sequence: int | None = None
+    shard: tuple[int, int] = (0, 1)
+    single_connection: bool = True
 
     @property
     def ready(self) -> bool:
@@ -189,7 +196,8 @@ class Adapter(BaseAdapter):
 
         # start connection in single shard mode
         if bot_info.shard is not None:
-            task = asyncio.create_task(self._forward_ws(bot, ws_url, bot_info.shard))
+            state = _ConnectionState(shard=bot_info.shard, single_connection=True)
+            task = asyncio.create_task(self._forward_ws(bot, ws_url, state))
             task.add_done_callback(self.tasks.discard)
             self.tasks.add(task)
             return
@@ -197,18 +205,24 @@ class Adapter(BaseAdapter):
         # start connection in sharding mode
         shards = gateway_info.shards or 1
         for i in range(shards):
-            task = asyncio.create_task(self._forward_ws(bot, ws_url, (i, shards)))
+            state = _ConnectionState(shard=(i, shards), single_connection=shards == 1)
+            task = asyncio.create_task(self._forward_ws(bot, ws_url, state))
             task.add_done_callback(self.tasks.discard)
             self.tasks.add(task)
             # wait for session start concurrency limit
             await asyncio.sleep(gateway_info.session_start_limit.max_concurrency or 1)
 
+    @staticmethod
+    def _reset_connection(bot: Bot, state: _ConnectionState) -> None:
+        state.reset()
+        if state.single_connection:
+            bot.reset()
+
     async def _forward_ws(
         self,
         bot: Bot,
         ws_url: URL,
-        shard: tuple[int, int],
-        state: _ConnectionState | None = None,
+        state: _ConnectionState,
     ) -> None:
         # ws setup request
         request = Request(
@@ -216,8 +230,6 @@ class Adapter(BaseAdapter):
             ws_url,
             timeout=Timeout(connect=30.0, read=None, close=30.0),
         )
-        if state is None:
-            state = _ConnectionState()
         heartbeat_task: "asyncio.Task | None" = None
 
         while True:
@@ -239,18 +251,18 @@ class Adapter(BaseAdapter):
                             continue
 
                         # identify/resume
-                        result = await self._authenticate(bot, ws, shard, state)
+                        result = await self._authenticate(bot, ws, state)
                         if not result:
                             await asyncio.sleep(RECONNECT_INTERVAL)
                             continue
 
                         # start heartbeat
                         heartbeat_task = asyncio.create_task(
-                            self._heartbeat(bot, ws, heartbeat_interval, state)
+                            self._heartbeat(ws, heartbeat_interval, state)
                         )
 
                         # process events
-                        await self._loop(bot, ws, state, shard)
+                        await self._loop(bot, ws, state)
                     except WebSocketClosed as e:
                         log(
                             "ERROR",
@@ -264,11 +276,12 @@ class Adapter(BaseAdapter):
                                 "stop reconnecting",
                             )
                             return
-                        if e.code not in WS_RESUMABLE_CLOSE_CODES:
-                            # 4006/4007 及其他错误码不能 Resume，下次重新 Identify
-                            state.reset()
-                            if shard[1] == 1:
-                                bot.reset()
+                        if (
+                            _is_qq_error_close_code(e.code)
+                            and e.code not in WS_RESUMABLE_CLOSE_CODES
+                        ):
+                            # 4006/4007 等 QQ 错误码不能 Resume，下次重新 Identify
+                            self._reset_connection(bot, state)
                     except Exception as e:
                         log(
                             "ERROR",
@@ -284,7 +297,7 @@ class Adapter(BaseAdapter):
                         if heartbeat_task:
                             heartbeat_task.cancel()
                             heartbeat_task = None
-                        if shard[1] == 1 and bot.self_id in self.bots:
+                        if state.single_connection and bot.self_id in self.bots:
                             self.bot_disconnect(bot)
 
             except Exception as e:
@@ -324,12 +337,9 @@ class Adapter(BaseAdapter):
         self,
         bot: Bot,
         ws: WebSocket,
-        shard: tuple[int, int],
-        state: _ConnectionState | None = None,
+        state: _ConnectionState,
     ) -> Literal[True] | None:
         """鉴权连接"""
-        if state is None:
-            state = _ConnectionState()
         if not state.ready:
             payload = type_validate_python(
                 Identify,
@@ -337,7 +347,7 @@ class Adapter(BaseAdapter):
                     "data": {
                         "token": await bot._get_authorization_header(),
                         "intents": bot.bot_info.intent.to_int(),
-                        "shard": shard,
+                        "shard": state.shard,
                         "properties": {
                             "$os": sys.platform,
                             "$language": f"python {sys.version}",
@@ -420,14 +430,11 @@ class Adapter(BaseAdapter):
 
     async def _heartbeat(
         self,
-        bot: Bot,
         ws: WebSocket,
         heartbeat_interval: int,
-        state: _ConnectionState | None = None,
+        state: _ConnectionState,
     ):
         """心跳"""
-        if state is None:
-            state = _ConnectionState(session_id=bot._session_id, sequence=bot._sequence)
         while True:
             if state.ready:
                 log("TRACE", f"Heartbeat {state.sequence}")
@@ -442,12 +449,9 @@ class Adapter(BaseAdapter):
         self,
         bot: Bot,
         ws: WebSocket,
-        state: _ConnectionState | None = None,
-        shard: tuple[int, int] = (0, 1),
+        state: _ConnectionState,
     ):
         """接收并处理事件"""
-        if state is None:
-            state = _ConnectionState(session_id=bot._session_id, sequence=bot._sequence)
         while True:
             payload = await self.receive_payload(bot, ws, state)
             log(
@@ -466,9 +470,7 @@ class Adapter(BaseAdapter):
                 )
                 break
             elif isinstance(payload, InvalidSession):
-                state.reset()
-                if shard[1] == 1:
-                    bot.reset()
+                self._reset_connection(bot, state)
                 log(
                     "ERROR",
                     "Received invalid session event from server. Try to reconnect...",
