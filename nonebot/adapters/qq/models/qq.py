@@ -5,6 +5,9 @@ from urllib.parse import urlparse
 from nonebot.compat import PYDANTIC_V2, field_validator, model_validator
 from pydantic import BaseModel, Field
 
+GroupMemberRole: TypeAlias = Literal["member", "admin", "owner"]
+GroupRecvMsgSetting: TypeAlias = Literal["all", "only_mention", "mention_and_context"]
+
 
 class FriendAuthor(BaseModel):
     id: str
@@ -23,7 +26,7 @@ class GroupMemberAuthor(BaseModel):
     id: str
     bot: bool
     member_openid: str
-    member_role: Literal["member", "admin", "owner"]
+    member_role: GroupMemberRole
     union_openid: str | None = None
     username: str | None = None
     member_nickname: str | None = None
@@ -38,7 +41,7 @@ class GroupMentionUser(BaseModel):
     member_openid: str
     username: str
     member_nickname: str | None = None
-    member_role: Literal["member", "admin", "owner"] | None = None
+    member_role: GroupMemberRole | None = None
 
 
 class GroupMentionEveryone(BaseModel):
@@ -51,7 +54,7 @@ class GroupMentionEveryone(BaseModel):
     id: str | None = None
     bot: bool | None = None
     member_openid: str | None = None
-    member_role: Literal["member", "admin", "owner"] | None = None
+    member_role: GroupMemberRole | None = None
 
 
 GroupMention: TypeAlias = GroupMentionUser | GroupMentionEveryone
@@ -300,8 +303,8 @@ class GroupBotStateReturn(BaseModel):
     member_openid: str
     joined_at: datetime
     allow_proactive_msg: bool
-    recv_msg_setting: Literal["all", "only_mention", "mention_and_context"]
-    member_role: Literal["member", "owner", "admin"]
+    recv_msg_setting: GroupRecvMsgSetting
+    member_role: GroupMemberRole
     admin_permissions: list[BotPermissionItem] | None = None
 
 
@@ -523,7 +526,7 @@ class MessageStream(BaseModel):
 class GroupMemberInfo(BaseModel):
     member_openid: str
     username: str | None = None
-    member_role: Literal["member", "owner", "admin"] | None = None
+    member_role: GroupMemberRole | None = None
     bot: bool
     joined_at: datetime | None = None
     union_openid: str | None = None
@@ -590,11 +593,13 @@ __all__ = [
     "GroupMemberAuthor",
     "GroupMemberBlacklistReturn",
     "GroupMemberInfo",
+    "GroupMemberRole",
     "GroupMembersReturn",
     "GroupMention",
     "GroupMentionEveryone",
     "GroupMentionUser",
     "GroupQQMessage",
+    "GroupRecvMsgSetting",
     "GroupRestrictChatSettingReturn",
     "JoinApprovalStrategy",
     "JoinApprovalStrategyListReturn",
