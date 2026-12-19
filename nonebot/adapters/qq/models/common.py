@@ -3,8 +3,10 @@ import re
 from typing import Literal
 from urllib.parse import urlparse
 
-from nonebot.compat import field_validator, model_validator
+from nonebot.compat import field_validator
 from pydantic import BaseModel
+
+from ._compat import after_model_validator
 
 
 # Message Attachment
@@ -57,7 +59,7 @@ class MessageArk(BaseModel):
     template_id: int
     kv: list[MessageArkKv]
 
-    @model_validator(mode="after")
+    @after_model_validator
     def check_kv(self):
         for item in self.kv:
             if item.value is None and not item.obj:
@@ -85,7 +87,7 @@ class MessageMarkdown(BaseModel):
     content: str | None = None
     force_verify_image_resource: bool | None = None
 
-    @model_validator(mode="after")
+    @after_model_validator
     def check_template_or_content(self):
         if self.template_id is not None and self.custom_template_id is not None:
             raise ValueError("template_id 与 custom_template_id 二选一")
@@ -206,7 +208,7 @@ class Action(BaseModel):
             raise ValueError("action.type 必须为 0/1/2")
         return v
 
-    @model_validator(mode="after")
+    @after_model_validator
     def check_data(self):
         if self.type in (1, 2) and self.data is None:
             raise ValueError("action.data 在 type=1/2 时必填")
@@ -260,7 +262,7 @@ class MessageKeyboard(BaseModel):
     id: str | None = None
     content: InlineKeyboard | None = None
 
-    @model_validator(mode="after")
+    @after_model_validator
     def check_id_or_content(self):
         if (self.id is None) == (self.content is None):
             raise ValueError("id 与 content 必须且只能提供一个")
