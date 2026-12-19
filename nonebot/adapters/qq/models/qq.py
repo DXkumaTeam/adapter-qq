@@ -281,15 +281,18 @@ class GroupInfoReturn(BaseModel):
     owner_union_openid: str | None = None
 
 
+BotPermission: TypeAlias = Literal[
+    "remove_member", "recall_others_message", "at_all_members"
+]
+
+
 class BotPermissionItem(BaseModel):
-    permission: str
-    """remove_member / recall_others_message / at_all_members"""
+    permission: BotPermission
     group_authorized: bool
 
 
 class BotPermissionChangeItem(BaseModel):
-    permission: str
-    """remove_member / recall_others_message / at_all_members"""
+    permission: BotPermission
     enabled: bool
 
 
@@ -570,6 +573,7 @@ __all__ = [
     "BatchMuteReturn",
     "BatchRemoveMembersReturn",
     "BlacklistUser",
+    "BotPermission",
     "BotPermissionChangeItem",
     "BotPermissionItem",
     "FriendAddAuthor",

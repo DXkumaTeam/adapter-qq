@@ -226,6 +226,10 @@ _MEDIA_SEGMENT_TYPES = (
 )
 
 
+def _str_or_none(value: Any) -> str | None:
+    return str(value) if value is not None else None
+
+
 async def _check_reply(
     bot: "Bot",
     event: GuildMessageEvent | QQMessageEvent,
@@ -1849,10 +1853,7 @@ class Bot(BaseBot):
                 "channels", channel_id, "members", user_id, "permissions"
             ),
             json=exclude_none(
-                {
-                    "add": str(add) if add is not None else None,
-                    "remove": str(remove) if remove is not None else None,
-                }
+                {"add": _str_or_none(add), "remove": _str_or_none(remove)}
             ),
         )
         return await self._request(request)
@@ -1884,10 +1885,7 @@ class Bot(BaseBot):
                 "channels", channel_id, "roles", role_id, "permissions"
             ),
             json=exclude_none(
-                {
-                    "add": str(add) if add is not None else None,
-                    "remove": str(remove) if remove is not None else None,
-                }
+                {"add": _str_or_none(add), "remove": _str_or_none(remove)}
             ),
         )
         return await self._request(request)
@@ -2276,11 +2274,7 @@ class Bot(BaseBot):
                         "end_timestamp": (
                             str(end_timestamp) if end_timestamp is not None else None
                         ),
-                        "jump_channel_id": (
-                            str(jump_channel_id)
-                            if jump_channel_id is not None
-                            else None
-                        ),
+                        "jump_channel_id": _str_or_none(jump_channel_id),
                         "remind_type": str(remind_type),
                     }
                 )
@@ -2325,11 +2319,7 @@ class Bot(BaseBot):
                         "end_timestamp": (
                             str(end_timestamp) if end_timestamp is not None else None
                         ),
-                        "jump_channel_id": (
-                            str(jump_channel_id)
-                            if jump_channel_id is not None
-                            else None
-                        ),
+                        "jump_channel_id": _str_or_none(jump_channel_id),
                         "remind_type": (
                             str(remind_type) if remind_type is not None else None
                         ),
@@ -2672,7 +2662,7 @@ class Bot(BaseBot):
                 "event_id": event_id,
                 "msg_id": msg_id,
                 "msg_seq": msg_seq,
-                # 文档请求字段表未列出 timestamp，保留以兼容现有行为
+                # 文档请求字段表未列出 timestamp，仅在显式传入时发送
                 "timestamp": timestamp,
             }
         )
@@ -3166,7 +3156,7 @@ class Bot(BaseBot):
                     "event_id": event_id,
                     "msg_id": msg_id,
                     "msg_seq": msg_seq,
-                    # 文档请求字段表未列出 timestamp，保留以兼容现有行为
+                    # 文档请求字段表未列出 timestamp，仅在显式传入时发送
                     "timestamp": timestamp,
                 }
             ),

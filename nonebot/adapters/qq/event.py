@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, cast
 from typing_extensions import override
 
 from nonebot.utils import escape_tag
@@ -767,6 +767,10 @@ class GroupMsgReceiveEvent(GroupRobotEvent):
 
 
 # Group Member Event
+GroupMemberRole: TypeAlias = Literal["member", "admin", "owner"]
+GroupRecvMsgSetting: TypeAlias = Literal["all", "only_mention", "mention_and_context"]
+
+
 class GroupMemberEvent(NoticeEvent):
     timestamp: datetime
     group_openid: str
@@ -795,24 +799,13 @@ class GroupMemberRemoveEvent(GroupMemberEvent):
 
 
 @register_event_class
-class GroupMemberRoleChangeEvent(NoticeEvent):
+class GroupMemberRoleChangeEvent(GroupMemberEvent):
     __type__ = EventType.GROUP_MEMBER_ROLE_CHANGE
 
-    timestamp: datetime
-    group_openid: str
-    member_openid: str
     op_member_openid: str
-    member_role: Literal["member", "admin", "owner"]
-    previous_member_role: str
+    member_role: GroupMemberRole
+    previous_member_role: GroupMemberRole
     admin_permissions: list[BotPermissionItem] | None = None
-
-    @override
-    def get_user_id(self) -> str:
-        return self.member_openid
-
-    @override
-    def get_session_id(self) -> str:
-        return f"group_{self.group_openid}_{self.member_openid}"
 
 
 @register_event_class
@@ -837,8 +830,8 @@ class GroupBotRecvScopeChangeEvent(GroupRobotEvent):
     __type__ = EventType.GROUP_BOT_RECV_SCOPE_CHANGE
 
     bot_openid: str
-    recv_msg_setting: Literal["all", "only_mention", "mention_and_context"]
-    previous_recv_msg_setting: str
+    recv_msg_setting: GroupRecvMsgSetting
+    previous_recv_msg_setting: GroupRecvMsgSetting
 
 
 @register_event_class
