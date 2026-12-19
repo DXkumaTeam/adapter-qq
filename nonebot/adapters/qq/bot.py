@@ -2266,16 +2266,10 @@ class Bot(BaseBot):
                     {
                         "name": name,
                         "description": description,
-                        "start_timestamp": (
-                            str(start_timestamp)
-                            if start_timestamp is not None
-                            else None
-                        ),
-                        "end_timestamp": (
-                            str(end_timestamp) if end_timestamp is not None else None
-                        ),
+                        "start_timestamp": _str_or_none(start_timestamp),
+                        "end_timestamp": _str_or_none(end_timestamp),
                         "jump_channel_id": _str_or_none(jump_channel_id),
-                        "remind_type": str(remind_type),
+                        "remind_type": _str_or_none(remind_type),
                     }
                 )
             },
@@ -2311,18 +2305,10 @@ class Bot(BaseBot):
                     {
                         "name": name,
                         "description": description,
-                        "start_timestamp": (
-                            str(start_timestamp)
-                            if start_timestamp is not None
-                            else None
-                        ),
-                        "end_timestamp": (
-                            str(end_timestamp) if end_timestamp is not None else None
-                        ),
+                        "start_timestamp": _str_or_none(start_timestamp),
+                        "end_timestamp": _str_or_none(end_timestamp),
                         "jump_channel_id": _str_or_none(jump_channel_id),
-                        "remind_type": (
-                            str(remind_type) if remind_type is not None else None
-                        ),
+                        "remind_type": _str_or_none(remind_type),
                     }
                 )
             },
@@ -3492,7 +3478,7 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "v2", "groups", "join_approval_strategy"
             ),
-            # 文档字段表写“请求体”但 GET 示例无 body，按 query 发送更稳妥
+            # 文档字段表写“请求体”，但 GET 示例只有 {}，按 query 发送更稳妥
             params=exclude_none({"cursor": cursor, "limit": limit}),
         )
         return type_validate_python(
