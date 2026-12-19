@@ -3,23 +3,15 @@ from typing import Literal
 from nonebot.compat import field_validator
 from pydantic import BaseModel
 
-from .menu import _display_len, _LinkMixin
+from .menu import _display_len, _HttpsLinkMixin
 
 
 # Command panel
-class PanelItem(_LinkMixin):
+class PanelItem(_HttpsLinkMixin):
     name: str | None = None
     desc: str | None = None
     type: Literal["command", "link"] | None = None
     only_admin: bool | None = None
-
-    @field_validator("link")
-    @classmethod
-    def check_panel_link(cls, v: str | None):
-        # 字段说明未写协议限制，但错误码 40030008 要求 URL 以 https:// 开头
-        if v is not None and not v.lower().startswith("https://"):
-            raise ValueError("面板 link 必须以 https:// 开头")
-        return v
 
     @field_validator("name")
     @classmethod

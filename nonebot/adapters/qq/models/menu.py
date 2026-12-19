@@ -27,17 +27,17 @@ class _LinkMixin(BaseModel):
         return v
 
 
-class _MenuLinkMixin(_LinkMixin):
+class _HttpsLinkMixin(_LinkMixin):
     @field_validator("link")
     @classmethod
     def check_https_link(cls, v: str | None):
-        # 菜单文档要求链接必须以 https:// 开头；面板没有这个限制
+        # 菜单文档明确要求 https；面板字段说明未写但错误码 40030008 同样要求 https
         if v is not None and not v.lower().startswith("https://"):
-            raise ValueError("菜单 link 必须以 https:// 开头")
+            raise ValueError("link 必须以 https:// 开头")
         return v
 
 
-class SubMenuItem(_MenuLinkMixin):
+class SubMenuItem(_HttpsLinkMixin):
     name: str | None = None
     type: Literal["send_message", "link"] | None = None
     send_message: str | None = None
@@ -58,7 +58,7 @@ class SubMenuItem(_MenuLinkMixin):
         return self
 
 
-class MenuItem(_MenuLinkMixin):
+class MenuItem(_HttpsLinkMixin):
     name: str | None = None
     type: Literal["switch", "send_message", "link", "menu"] | None = None
     sub_menu_items: list[SubMenuItem] | None = None
