@@ -1963,6 +1963,9 @@ async def test_schedule_jump_channel_id_serialized_as_string():
         remind_type=1,
     )
     assert adapter.requests[-1].json["schedule"]["jump_channel_id"] == "JUMP"
+    assert adapter.requests[-1].json["schedule"]["start_timestamp"] == "1"
+    assert adapter.requests[-1].json["schedule"]["end_timestamp"] == "2"
+    assert adapter.requests[-1].json["schedule"]["remind_type"] == "1"
 
     await bot.patch_schedule(
         channel_id="CHANNEL",
