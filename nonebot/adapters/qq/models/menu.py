@@ -1,8 +1,10 @@
 from typing import Literal
 from urllib.parse import urlparse
 
-from nonebot.compat import field_validator, model_validator
+from nonebot.compat import field_validator
 from pydantic import BaseModel
+
+from ._compat import after_model_validator
 
 
 def _display_len(text: str) -> int:
@@ -43,7 +45,7 @@ class SubMenuItem(_HttpsLinkMixin):
             raise ValueError("子菜单 name 长度必须为 1-14")
         return v
 
-    @model_validator(mode="after")
+    @after_model_validator
     def check_type_field(self):
         if self.type == "send_message" and self.send_message is None:
             raise ValueError("type=send_message 时必须提供 send_message")
@@ -73,7 +75,7 @@ class MenuItem(_HttpsLinkMixin):
             raise ValueError("sub_menu_items 不能超过 5 项")
         return v
 
-    @model_validator(mode="after")
+    @after_model_validator
     def check_type_field(self):
         required = {
             "send_message": self.send_message,
