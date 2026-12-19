@@ -378,3 +378,32 @@ async def test_manual_shard_invalid_session_resets_bot():
 
     assert not state.ready
     assert not bot.ready
+
+
+@pytest.mark.asyncio
+async def test_run_bot_websocket_manual_shard_disconnects_on_fatal_close(monkeypatch):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
+    adapter = _make_adapter(lambda: ws)
+    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
+        qq_custom_gateway_url=None
+    )
+    gateway_info = SimpleNamespace(
+        url="wss://api.bot.qq.com/websocket",
+        shards=2,
+        session_start_limit=SimpleNamespace(remaining=1, max_concurrency=1),
+    )
+    monkeypatch.setattr(Bot, "shard_url_get", AsyncMock(return_value=gateway_info))
+    monkeypatch.setattr(
+        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
+    )
+    bot_info = type_validate_python(
+        BotInfo, {"id": "BOT", "secret": "SECRET", "shard": [1, 2]}
+    )
+
+    await adapter.run_bot_websocket(bot_info)
+    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
+
+    assert ws.sent[0]["d"]["shard"] == [1, 2]
+    assert "BOT" not in adapter.bots
