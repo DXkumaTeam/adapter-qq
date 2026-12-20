@@ -3,7 +3,7 @@ import hashlib
 import json
 from typing import Any
 
-from nonebot.compat import type_validate_python
+from nonebot.compat import model_dump, type_validate_python
 from nonebot.drivers import URL, Request, Response
 import pytest
 
@@ -338,7 +338,7 @@ async def test_input_notify_segment_is_rejected_in_group():
 def test_force_verify_image_resource_is_serialized():
     markdown = MessageMarkdown(content="# hi", force_verify_image_resource=True)
 
-    assert markdown.dict(exclude_none=True) == {
+    assert model_dump(markdown, exclude_none=True) == {
         "content": "# hi",
         "force_verify_image_resource": True,
     }

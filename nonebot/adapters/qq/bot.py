@@ -19,7 +19,7 @@ from typing import (
 from typing_extensions import Never, override
 from urllib.parse import urlparse
 
-from nonebot.compat import type_validate_python
+from nonebot.compat import model_dump, type_validate_python
 from nonebot.drivers import Request, Response
 from nonebot.message import handle_event
 from pydantic import BaseModel
@@ -1434,7 +1434,7 @@ class Bot(BaseBot):
         request = Request(
             "PUT",
             self.adapter.get_api_base().joinpath("v2", "menu"),
-            json={"menu": menu.dict(exclude_none=True)},
+            json={"menu": model_dump(menu, exclude_none=True)},
         )
         return type_validate_python(MenuVersionReturn, await self._request(request))
 
@@ -1493,7 +1493,7 @@ class Bot(BaseBot):
                     "target_type": target_type,
                     "user_openids": user_openids,
                     "group_openids": group_openids,
-                    "panel": panel.dict(exclude_none=True),
+                    "panel": model_dump(panel, exclude_none=True),
                 }
             ),
         )
@@ -1512,7 +1512,7 @@ class Bot(BaseBot):
         request = Request(
             "PUT",
             self.adapter.get_api_base().joinpath("v2", "panels", panel_id),
-            json={"panel": panel.dict(exclude_none=True)},
+            json={"panel": model_dump(panel, exclude_none=True)},
         )
         return type_validate_python(MenuVersionReturn, await self._request(request))
 
@@ -1910,7 +1910,7 @@ class Bot(BaseBot):
     def _parse_send_message(data: dict[str, Any]) -> dict[str, Any]:
         data = exclude_none(data)
         data = {
-            k: v.dict(exclude_none=True) if isinstance(v, BaseModel) else v
+            k: model_dump(v, exclude_none=True) if isinstance(v, BaseModel) else v
             for k, v in data.items()
         }
         if file_image := data.pop("file_image", None):
@@ -2164,7 +2164,7 @@ class Bot(BaseBot):
                     "channel_id": channel_id,
                     "announces_type": announces_type,
                     "recommend_channels": (
-                        [r.dict(exclude_none=True) for r in recommend_channels]
+                        [model_dump(r, exclude_none=True) for r in recommend_channels]
                         if recommend_channels is not None
                         else None
                     ),
@@ -2402,8 +2402,9 @@ class Bot(BaseBot):
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("channels", channel_id, "audio"),
-            json=AudioControl(audio_url=audio_url, text=text, status=status).dict(
-                exclude_none=True
+            json=model_dump(
+                AudioControl(audio_url=audio_url, text=text, status=status),
+                exclude_none=True,
             ),
         )
         return await self._request(request)
@@ -2529,7 +2530,7 @@ class Bot(BaseBot):
             json=exclude_none(
                 {
                     "channel_id": channel_id,
-                    "api_identify": api_identify.dict(exclude_none=True),
+                    "api_identify": model_dump(api_identify, exclude_none=True),
                     "desc": desc,
                 }
             ),
@@ -2609,38 +2610,50 @@ class Bot(BaseBot):
                 "msg_type": msg_type,
                 "content": content,
                 "markdown": (
-                    markdown.dict(exclude_none=True) if markdown is not None else None
+                    model_dump(markdown, exclude_none=True)
+                    if markdown is not None
+                    else None
                 ),
                 "keyboard": (
-                    keyboard.dict(exclude_none=True) if keyboard is not None else None
+                    model_dump(keyboard, exclude_none=True)
+                    if keyboard is not None
+                    else None
                 ),
-                "media": (media.dict(exclude_none=True) if media is not None else None),
-                "ark": ark.dict(exclude_none=True) if ark is not None else None,
-                "embed": (embed.dict(exclude_none=True) if embed is not None else None),
+                "media": (
+                    model_dump(media, exclude_none=True) if media is not None else None
+                ),
+                "ark": (
+                    model_dump(ark, exclude_none=True) if ark is not None else None
+                ),
+                "embed": (
+                    model_dump(embed, exclude_none=True) if embed is not None else None
+                ),
                 "image": image,
                 "message_reference": (
-                    message_reference.dict(exclude_none=True)
+                    model_dump(message_reference, exclude_none=True)
                     if message_reference is not None
                     else None
                 ),
                 "stream": (
-                    stream.dict(exclude_none=True, exclude_unset=True)
+                    model_dump(stream, exclude_none=True, exclude_unset=True)
                     if stream is not None
                     else None
                 ),
                 "prompt_keyboard": (
-                    prompt_keyboard.dict(exclude_none=True, exclude_unset=True)
+                    model_dump(prompt_keyboard, exclude_none=True, exclude_unset=True)
                     if prompt_keyboard is not None
                     else None
                 ),
                 "action_button": (
-                    action_button.dict(exclude_none=True)
+                    model_dump(action_button, exclude_none=True)
                     if action_button is not None
                     else None
                 ),
-                "card": (card.dict(exclude_none=True) if card is not None else None),
+                "card": (
+                    model_dump(card, exclude_none=True) if card is not None else None
+                ),
                 "input_notify": (
-                    input_notify.dict(exclude_none=True)
+                    model_dump(input_notify, exclude_none=True)
                     if input_notify is not None
                     else None
                 ),
@@ -3114,30 +3127,38 @@ class Bot(BaseBot):
                     "msg_type": msg_type,
                     "content": content,
                     "markdown": (
-                        markdown.dict(exclude_none=True)
+                        model_dump(markdown, exclude_none=True)
                         if markdown is not None
                         else None
                     ),
                     "keyboard": (
-                        keyboard.dict(exclude_none=True)
+                        model_dump(keyboard, exclude_none=True)
                         if keyboard is not None
                         else None
                     ),
                     "media": (
-                        media.dict(exclude_none=True) if media is not None else None
+                        model_dump(media, exclude_none=True)
+                        if media is not None
+                        else None
                     ),
-                    "ark": ark.dict(exclude_none=True) if ark is not None else None,
+                    "ark": (
+                        model_dump(ark, exclude_none=True) if ark is not None else None
+                    ),
                     "embed": (
-                        embed.dict(exclude_none=True) if embed is not None else None
+                        model_dump(embed, exclude_none=True)
+                        if embed is not None
+                        else None
                     ),
                     "image": image,
                     "message_reference": (
-                        message_reference.dict(exclude_none=True)
+                        model_dump(message_reference, exclude_none=True)
                         if message_reference is not None
                         else None
                     ),
                     "card": (
-                        card.dict(exclude_none=True) if card is not None else None
+                        model_dump(card, exclude_none=True)
+                        if card is not None
+                        else None
                     ),
                     "event_id": event_id,
                     "msg_id": msg_id,
@@ -3412,7 +3433,7 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath(
                 "v2", "groups", group_id, "restrict_chat_setting"
             ),
-            json={"members": [m.dict(exclude_none=True) for m in members]},
+            json={"members": [model_dump(m, exclude_none=True) for m in members]},
         )
         return await self._request(request)
 
@@ -3542,7 +3563,7 @@ class Bot(BaseBot):
                     "is_enable": is_enable,
                     "expire_at": expire_at,
                     "group_action": (
-                        group_action.dict(exclude_none=True)
+                        model_dump(group_action, exclude_none=True)
                         if group_action is not None
                         else None
                     ),
