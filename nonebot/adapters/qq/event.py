@@ -3,6 +3,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, TypeVar, cast
 from typing_extensions import override
 
+from nonebot.compat import model_dump
 from nonebot.utils import escape_tag
 
 from nonebot.adapters import Event as BaseEvent
@@ -157,7 +158,7 @@ class Event(BaseEvent):
 
     @override
     def get_event_description(self) -> str:
-        return escape_tag(str(self.dict()))
+        return escape_tag(str(model_dump(self)))
 
     @override
     def get_message(self) -> Message:
