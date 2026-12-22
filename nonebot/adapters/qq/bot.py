@@ -1703,7 +1703,10 @@ class Bot(BaseBot):
         speak_permission: SpeakPermission | int | None = None,
         application_id: str | None = None,
     ) -> Channel:
-        # 文档字段表 position 标非必填；不传由服务端追加到分组末尾
+        # 文档字段表 position 标非必填；不传由服务端追加到分组末尾；
+        # 分组类型（ChannelType.GROUP）position 必须 >= 2（1 被未分组占用）
+        if type == ChannelType.GROUP and position is not None and position < 2:
+            raise ValueError("分组类型 position 必须 >= 2")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("guilds", guild_id, "channels"),
@@ -1729,8 +1732,6 @@ class Bot(BaseBot):
         *,
         channel_id: str,
         name: str | None = None,
-        type: ChannelType | int | None = None,
-        sub_type: ChannelSubType | int | None = None,
         position: int | None = None,
         parent_id: str | None = None,
         private_type: int | None = None,
@@ -1742,8 +1743,6 @@ class Bot(BaseBot):
             json=exclude_none(
                 {
                     "name": name,
-                    "type": type,
-                    "sub_type": sub_type,
                     "position": position,
                     "parent_id": parent_id,
                     "private_type": private_type,
@@ -1768,7 +1767,7 @@ class Bot(BaseBot):
         *,
         guild_id: str,
         after: str | None = None,
-        limit: float | None = None,
+        limit: int | None = None,
     ) -> list[Member]:
         if limit is not None and not 1 <= limit <= 400:
             raise ValueError("limit 必须为 1-400")
@@ -1788,6 +1787,8 @@ class Bot(BaseBot):
         start_index: str | None = None,
         limit: int | None = None,
     ) -> GetRoleMembersReturn:
+        if limit is not None and not 1 <= limit <= 400:
+            raise ValueError("limit 必须为 1-400")
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(
@@ -1848,6 +1849,8 @@ class Bot(BaseBot):
         color: float | None = None,
         hoist: bool | None = None,
     ) -> PostGuildRoleReturn:
+        if name is None and color is None and hoist is None:
+            raise ValueError("至少需要提供 name、color、hoist 之一")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("guilds", guild_id, "roles"),
@@ -1871,6 +1874,8 @@ class Bot(BaseBot):
         color: float | None = None,
         hoist: bool | None = None,
     ) -> PatchGuildRoleReturn:
+        if name is None and color is None and hoist is None:
+            raise ValueError("至少需要提供 name、color、hoist 之一")
         request = Request(
             "PATCH",
             self.adapter.get_api_base().joinpath("guilds", guild_id, "roles", role_id),
@@ -2258,6 +2263,7 @@ class Bot(BaseBot):
         announces_type: int | None = None,
         recommend_channels: list[RecommendChannel] | None = None,
     ) -> Announces:
+        """创建频道公告（文档已标记【已下线】，仅作历史兼容保留）。"""
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("guilds", guild_id, "announces"),
@@ -2278,10 +2284,36 @@ class Bot(BaseBot):
 
     @API
     async def delete_guild_announces(self, *, guild_id: str, message_id: str) -> None:
+        """删除频道公告（文档已标记【已下线】，仅作历史兼容保留）。"""
         request = Request(
             "DELETE",
             self.adapter.get_api_base().joinpath(
                 "guilds", guild_id, "announces", message_id
+            ),
+        )
+        return await self._request(request)
+
+    @API
+    async def post_channel_announces(
+        self, *, channel_id: str, message_id: str
+    ) -> Announces:
+        """创建子频道公告（2022-03-15 后废弃，仅作历史兼容保留）。"""
+        request = Request(
+            "POST",
+            self.adapter.get_api_base().joinpath("channels", channel_id, "announces"),
+            json={"message_id": message_id},
+        )
+        return type_validate_python(Announces, await self._request(request))
+
+    @API
+    async def delete_channel_announces(
+        self, *, channel_id: str, message_id: str
+    ) -> None:
+        """删除子频道公告（2022-03-15 后废弃，仅作历史兼容保留）。"""
+        request = Request(
+            "DELETE",
+            self.adapter.get_api_base().joinpath(
+                "channels", channel_id, "announces", message_id
             ),
         )
         return await self._request(request)
@@ -2502,6 +2534,8 @@ class Bot(BaseBot):
         text: str | None = None,
         status: AudioStatus | int,
     ) -> dict[Never, Never]:
+        if status == AudioStatus.START and not audio_url:
+            raise ValueError("status=0（开始播放）时必须提供 audio_url")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("channels", channel_id, "audio"),
@@ -2922,7 +2956,7 @@ class Bot(BaseBot):
         tasks = []
         offset = 0
         for part in prepare.parts:
-            size = part.block_size or prepare.block_size
+            size = int(part.block_size or prepare.block_size)
             tasks.append(
                 asyncio.create_task(
                     make_part(
