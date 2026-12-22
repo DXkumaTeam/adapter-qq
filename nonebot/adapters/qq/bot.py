@@ -157,6 +157,9 @@ FILE_BDH_ERROR_CODE = 40093001
 # AccessToken 无效或过期，文档要求刷新 token 后重试一次
 TOKEN_INVALID_ERROR_CODE = 40011027
 
+# 流式消息状态：20 表示消息发送完成，可携带 suggest_prompt
+STREAM_STATE_COMPLETE = 20
+
 QQMessageType: TypeAlias = Literal[0, 1, 2, 3, 4, 6, 7, 8]
 GroupMessageType: TypeAlias = Literal[0, 1, 2, 3, 4, 7, 8]
 
@@ -1112,10 +1115,12 @@ class Bot(BaseBot):
                 )
             else:
                 content_raw = kwargs.get("content") or ""
-            if not content_raw.strip() and not (stream.state == 20 and suggest_prompt):
+            if not content_raw.strip() and not (
+                stream.state == STREAM_STATE_COMPLETE and suggest_prompt
+            ):
                 raise MessageSegmentConflict(
                     "stream 段至少需要一段文本或 content 形式的 markdown 内容"
-                    "（状态 20 携带 suggest_prompt 时可为空）"
+                    f"（状态 {STREAM_STATE_COMPLETE} 携带 suggest_prompt 时可为空）"
                 )
             return await self.post_stream_messages(
                 openid=openid,
@@ -3077,8 +3082,10 @@ class Bot(BaseBot):
         if msg_id is not None and event_id is not None:
             raise ValueError("msg_id 与 event_id 必须二选一")
         suggest_json = _dump_suggest_prompt(suggest_prompt)
-        if suggest_json is not None and input_state != 20:
-            raise ValueError("suggest_prompt 只能在状态为 20 的消息中携带")
+        if suggest_json is not None and input_state != STREAM_STATE_COMPLETE:
+            raise ValueError(
+                f"suggest_prompt 只能在状态为 {STREAM_STATE_COMPLETE} 的消息中携带"
+            )
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath(
