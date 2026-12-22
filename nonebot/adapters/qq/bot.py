@@ -2080,8 +2080,8 @@ class Bot(BaseBot):
             self.adapter.get_api_base().joinpath("guilds", guild_id, "mute"),
             json=exclude_none(
                 {
-                    "mute_end_timestamp": str(mute_end_timestamp),
-                    "mute_seconds": str(mute_seconds),
+                    "mute_end_timestamp": _str_or_none(mute_end_timestamp),
+                    "mute_seconds": _str_or_none(mute_seconds),
                 }
             ),
         )
@@ -2109,8 +2109,8 @@ class Bot(BaseBot):
             ),
             json=exclude_none(
                 {
-                    "mute_end_timestamp": str(mute_end_timestamp),
-                    "mute_seconds": str(mute_seconds),
+                    "mute_end_timestamp": _str_or_none(mute_end_timestamp),
+                    "mute_seconds": _str_or_none(mute_seconds),
                 }
             ),
         )
@@ -2137,8 +2137,8 @@ class Bot(BaseBot):
             json=exclude_none(
                 {
                     "user_ids": user_ids,
-                    "mute_end_timestamp": str(mute_end_timestamp),
-                    "mute_seconds": str(mute_seconds),
+                    "mute_end_timestamp": _str_or_none(mute_end_timestamp),
+                    "mute_seconds": _str_or_none(mute_seconds),
                 }
             ),
         )

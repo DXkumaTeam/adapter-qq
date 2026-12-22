@@ -910,8 +910,21 @@ async def test_patch_guild_mute_multi_member_parses_user_ids():
     request = adapter.requests[-1]
     assert request.method == "PATCH"
     assert request.url.path == "/guilds/GUILD/mute"
-    assert request.json["mute_seconds"] == "60"
+    assert request.json == {"user_ids": ["1", "2"], "mute_seconds": "60"}
     assert result.user_ids == ["1", "2"]
+
+
+@pytest.mark.asyncio
+async def test_patch_guild_mute_omits_unset_timestamp():
+    bot, adapter = create_bot()
+
+    await bot.patch_guild_mute(guild_id="GUILD", mute_seconds=60)
+    assert adapter.requests[-1].json == {"mute_seconds": "60"}
+
+    await bot.patch_guild_member_mute(
+        guild_id="GUILD", user_id="USER", mute_end_timestamp=123
+    )
+    assert adapter.requests[-1].json == {"mute_end_timestamp": "123"}
 
 
 def test_action_failed_reads_err_code_field():
