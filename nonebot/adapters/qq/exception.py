@@ -10,6 +10,27 @@ from nonebot.exception import NoLogException as BaseNoLogException
 from .store import audit_result
 
 
+def get_trace_id(response: Response, body: dict | None = None) -> str | None:
+    """优先读取响应头 X-Tps-trace-ID，缺失时回退到响应体 trace_id。"""
+    trace_id = response.headers.get("X-Tps-trace-ID")
+    if trace_id:
+        return str(trace_id)
+    if body is None:
+        if not response.content:
+            return None
+        try:
+            parsed = json.loads(response.content)
+        except Exception:
+            return None
+        body = parsed if isinstance(parsed, dict) else None
+    if body is None:
+        return None
+    body_trace_id = body.get("trace_id")
+    if body_trace_id in (None, ""):
+        return None
+    return str(body_trace_id)
+
+
 class QQAdapterException(AdapterException):
     def __init__(self):
         super().__init__("qq")
@@ -50,7 +71,7 @@ class ActionFailed(BaseActionFailed, QQAdapterException):
 
     @property
     def trace_id(self) -> str | None:
-        return self.response.headers.get("X-Tps-trace-ID", None)
+        return get_trace_id(self.response, self.body)
 
     def __repr__(self) -> str:
         args = ("code", "message", "data", "trace_id")

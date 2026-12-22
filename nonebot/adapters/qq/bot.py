@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
+import random
 from typing import (
     IO,
     TYPE_CHECKING,
@@ -56,6 +57,7 @@ from .exception import (
     NetworkError,
     RateLimitException,
     UnauthorizedException,
+    get_trace_id,
 )
 from .message import Message, MessageSegment
 from .models import (
@@ -157,6 +159,12 @@ FILE_BDH_ERROR_CODE = 40093001
 # AccessToken 无效或过期，文档要求刷新 token 后重试一次
 TOKEN_INVALID_ERROR_CODE = 40011027
 
+# 文档：服务端内部错误 50000000~59999999 采用指数退避+随机抖动重试，需限制总次数
+SERVER_ERROR_CODE_MIN = 50000000
+SERVER_ERROR_CODE_MAX = 59999999
+SERVER_ERROR_MAX_RETRIES = 2
+SERVER_ERROR_RETRY_BASE_DELAY = 1.0
+
 # 流式消息状态：20 表示消息发送完成，可携带 suggest_prompt
 STREAM_STATE_COMPLETE = 20
 
@@ -236,6 +244,19 @@ _MEDIA_SEGMENT_TYPES = (
 
 def _str_or_none(value: Any) -> str | None:
     return str(value) if value is not None else None
+
+
+def _is_retryable_server_error(code: Any) -> bool:
+    try:
+        value = int(code)
+    except (TypeError, ValueError):
+        return False
+    return SERVER_ERROR_CODE_MIN <= value <= SERVER_ERROR_CODE_MAX
+
+
+def _server_error_retry_delay(attempt: int) -> float:
+    base = SERVER_ERROR_RETRY_BASE_DELAY * (2**attempt)
+    return base + random.uniform(0, SERVER_ERROR_RETRY_BASE_DELAY)
 
 
 def _dump_suggest_prompt(
@@ -1344,7 +1365,7 @@ class Bot(BaseBot):
                     raise AuditException(audit_id)
 
     def _handle_response(self, response: Response) -> Any:
-        if trace_id := response.headers.get("X-Tps-trace-ID", None):
+        if trace_id := get_trace_id(response):
             log(
                 "TRACE",
                 f"Called API {response.request and response.request.url} "
@@ -1387,40 +1408,49 @@ class Bot(BaseBot):
         if with_auth:
             request.headers.update(await self.get_authorization_header())
 
-        try:
-            response = await self.adapter.request(request)
-        except Exception as e:
-            raise NetworkError("API request failed") from e
-
-        try:
-            result = self._handle_response(response)
-            return response if return_response else result
-        except ActionFailed as e:
-            if not with_auth or not (
-                isinstance(e, UnauthorizedException)
-                or str(e.code) == str(TOKEN_INVALID_ERROR_CODE)
-            ):
-                raise
-            log("DEBUG", "Access token expired, try to refresh it.")
-
-            # try to refresh access token
-            self._access_token = None
-            try:
-                request.headers.update(await self.get_authorization_header())
-            except Exception:
-                raise e from None
-
-            # resend request
+        token_refreshed = False
+        retry_attempt = 0
+        while True:
             try:
                 response = await self.adapter.request(request)
-            except Exception as ex:
-                raise NetworkError("API request failed") from ex
+            except Exception as e:
+                raise NetworkError("API request failed") from e
 
             try:
                 result = self._handle_response(response)
                 return response if return_response else result
-            except Exception as ex:
-                raise ex from None
+            except ActionFailed as e:
+                if (
+                    with_auth
+                    and not token_refreshed
+                    and (
+                        isinstance(e, UnauthorizedException)
+                        or str(e.code) == str(TOKEN_INVALID_ERROR_CODE)
+                    )
+                ):
+                    log("DEBUG", "Access token expired, try to refresh it.")
+                    # try to refresh access token
+                    self._access_token = None
+                    try:
+                        request.headers.update(await self.get_authorization_header())
+                    except Exception:
+                        raise e from None
+                    token_refreshed = True
+                    continue
+                if (
+                    _is_retryable_server_error(e.code)
+                    and retry_attempt < SERVER_ERROR_MAX_RETRIES
+                ):
+                    delay = _server_error_retry_delay(retry_attempt)
+                    retry_attempt += 1
+                    log(
+                        "DEBUG",
+                        f"Server error {e.code}, retry {retry_attempt}/"
+                        f"{SERVER_ERROR_MAX_RETRIES} after {delay:.2f}s.",
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                raise
 
     # User API
     @API
