@@ -54,6 +54,8 @@ RECONNECT_INTERVAL = 3.0
 # 按文档「断开重连后发 Resume」保留会话。
 WS_RESUMABLE_CLOSE_CODES = frozenset({4008, 4009})
 WS_FATAL_CLOSE_CODES = frozenset({4914, 4915})
+# 文档：max_concurrency 为每 5s 可创建的 Session 数
+SESSION_START_WINDOW_SECONDS = 5.0
 
 
 def _is_qq_error_close_code(code: int | None) -> bool:
@@ -203,14 +205,19 @@ class Adapter(BaseAdapter):
             return
 
         # start connection in sharding mode
-        shards = gateway_info.shards or 1
+        # 每个机器人创建的连接数不能超过 remaining，每 5 秒最多启动
+        # max_concurrency 个 Session
+        shards = min(
+            gateway_info.shards or 1, gateway_info.session_start_limit.remaining
+        )
+        max_concurrency = max(gateway_info.session_start_limit.max_concurrency, 1)
         for i in range(shards):
             state = _ConnectionState(shard=(i, shards), single_connection=shards == 1)
             task = asyncio.create_task(self._forward_ws(bot, ws_url, state))
             task.add_done_callback(self.tasks.discard)
             self.tasks.add(task)
-            # wait for session start concurrency limit
-            await asyncio.sleep(gateway_info.session_start_limit.max_concurrency or 1)
+            if (i + 1) % max_concurrency == 0 and i + 1 < shards:
+                await asyncio.sleep(SESSION_START_WINDOW_SECONDS)
 
     @staticmethod
     def _reset_connection(bot: Bot, state: _ConnectionState) -> None:
