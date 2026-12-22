@@ -460,6 +460,34 @@ async def test_c2c_stream_segment_uses_markdown_content():
 
 
 @pytest.mark.asyncio
+async def test_c2c_stream_segment_passes_input_state():
+    bot, adapter = create_bot({"id": "STREAM"})
+
+    for state in (11, 20):
+        await bot.send_to_c2c(
+            openid="USER",
+            message=MessageSegment.text("hi")
+            + MessageSegment.stream(state, "STREAM_ID", 1),
+        )
+        assert adapter.requests[-1].json["input_state"] == state
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("input_state", [1, 10, 11, 20])
+async def test_post_stream_messages_passes_input_state(input_state):
+    bot, adapter = create_bot({"id": "STREAM"})
+
+    await bot.post_stream_messages(
+        openid="USER",
+        content_raw="hi",
+        index=0,
+        input_state=input_state,
+    )
+
+    assert adapter.requests[-1].json["input_state"] == input_state
+
+
+@pytest.mark.asyncio
 async def test_c2c_stream_segment_passes_reset():
     bot, adapter = create_bot({"id": "STREAM"})
 
