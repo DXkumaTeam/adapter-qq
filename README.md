@@ -16,10 +16,10 @@ _✨ QQ 协议适配 ✨_
 
 - **新增接口**：单聊用户信息、流式消息、分享链接、全局菜单、指令面板、入群自动审批策略、素材图片管理（`qqbot-media`）、子频道在线人数、群公告/入群须知列表、群资料与机器人权限状态新字段。
 - **新增事件/消息能力**：入站结构化卡片、嵌套消息元素、并行消息与聊天记录；FRIEND_ADD 的 `scene`/`scene_param`/`author.union_openid`/`short_code`；FRIEND_DEL 的 `author`；群事件的 `union_group_openid`；新增群事件 `GROUP_MEMBER_ROLE_CHANGE`/`GROUP_BOT_PERMISSION_CHANGE`/`GROUP_BOT_PROACTIVE_MSG_CHANGE`/`GROUP_BOT_RECV_SCOPE_CHANGE`；`SUBSCRIBE_MESSAGE_STATUS`；图文卡片（`msg_type=8`）、输入中状态（`msg_type=6`）、`is_wakeup`、自动建议（`suggest_prompt`，C2C 文本/Markdown 与流式消息）、流式 `input_state` 1/10/11/20 原样透传；C2C/群入站支持 `<qqbot-at-user>`/`<qqbot-at-everyone>` 新语法，仍兼容旧式 `<@id>`/`<@all>`（群/频道事件文档仍为旧式）。
-- **发送路由与校验**：`send()` 支持 C2C/群消息、好友、互动、反应、论坛及 `GROUP_BOT_RECV_SCOPE_CHANGE` 等事件的 `event_id` 被动回复；补齐卡片/输入中/唤醒互斥、消息段互斥、键盘 5×5、菜单/面板、素材大小与扩展名等本地校验；频道/DMS 不支持的消息段（含 `card`/`input_notify`）会被过滤或明确报错，C2C/群发送 `embed` 会提前报错；C2C/群文本自动转义。
-- **上传与鉴权**：默认补 `file_name`，5MB 以上自动分片、合并保留 `file_type`、尺寸字段按文档发字符串、使用 `retry_timeout`/`retry_delay`、`md5_10m` 取前 10002432 字节；错误码优先读 `err_code`，2xx 带非零 `err_code` 视为失败，201/202 异步成功正常返回；素材 PUT 携带 `Content-Type`，预签名 URL 直传不附带 QQ 鉴权头。
-- **修复**：`speak_permission` 字段名、语音附件映射为 `audio` 并保留 WAV/ASR、批量禁言响应模型、禁言接口未传字段不再序列化为 `"None"`、审核响应 `data: null`、审核结果竞态、非法 Webhook 签名、空 secret、Webhook opcode 12 ack、`40011027` 刷新 access_token 后重试一次、WebSocket `session_start_limit.remaining == 0` 正确停止建连。
-- **兼容保留（文档已弱化/废弃）**：旧式 @ 解析、markdown 模板字段、键盘 `click_limit`、`Message.seq`、旧 POST 群成员接口（新文档为 `GET /v2/groups/{group_openid}/members`，对应 `get_group_members`）、已下线的 `GROUP_MSG_RECEIVE`/`GROUP_MSG_REJECT` 事件等，代码中均有注释。
+- **发送路由与校验**：`send()` 支持 C2C/群消息、好友、互动、反应、论坛及 `GROUP_BOT_RECV_SCOPE_CHANGE` 等事件的 `event_id` 被动回复；补齐卡片/输入中/唤醒互斥、`is_wakeup` 与 `msg_id`/`event_id` 互斥、消息段互斥、键盘 5×5、按钮 `style`、菜单/面板、素材大小与默认扩展名、富媒体上传参数、频道分组 `position`、身份组/音频参数等本地校验；频道/DMS 不支持的消息段（含 `card`/`input_notify`）会被过滤或明确报错，C2C/群发送 `embed` 会提前报错；C2C/群文本自动转义。
+- **上传与鉴权**：默认按媒体类型补 `file_name` 扩展名，5MB 以上自动分片、合并保留 `file_type`、尺寸字段按文档发字符串、使用 `retry_timeout`/`retry_delay`、`md5_10m` 取前 10002432 字节；错误码优先读 `err_code`，2xx 带非零 `err_code` 视为失败，201/202 异步成功正常返回，`trace_id` 支持响应体回退；素材 PUT 携带 `Content-Type`，预签名 URL 直传不附带 QQ 鉴权头。
+- **修复**：`speak_permission` 字段名、语音附件映射为 `audio` 并保留 WAV/ASR、批量禁言响应模型、禁言接口未传字段不再序列化为 `"None"`、审核响应 `data: null`、审核结果竞态、非法 Webhook 签名、空 secret、Webhook opcode 12 ack、`40011027` 刷新 access_token 后重试一次、`50000000~59999999` 指数退避重试、WebSocket `session_start_limit.remaining` 限制连接数与每 5 秒节流、服务端心跳回复、消息按钮/互动事件模型字段修正。
+- **兼容保留（文档已弱化/废弃）**：旧式 @ 解析、markdown 模板字段、键盘 `click_limit`、`Message.seq`、旧 POST 群成员接口（新文档为 `GET /v2/groups/{group_openid}/members`，对应 `get_group_members`）、已下线的 `GROUP_MSG_RECEIVE`/`GROUP_MSG_REJECT` 事件及频道公告/子频道公告接口等，代码中均有注释。
 
 **尚待实机确认**：`ark`、2xx + 非零 `err_code`、`GROUP_MEMBER_ADD` 的 `event_id` 回复。仓库当前没有 release tag，部署建议 pin 到具体 commit。
 
