@@ -515,8 +515,8 @@ class MessagePromptKeyboard(BaseModel):
 
 class MessageStream(BaseModel):
     state: Literal[1, 10, 11, 20]
-    """1: 正文生成中, 10: 正文生成结束, 11: 引用消息生成中, 20: 引导消息生成结束
-    （当前文档只列 1/10，11/20 为历史值，路由时分别归并到 1/10）。"""
+    """1: 生成中, 10: 生成结束, 11: 自动建议生成中, 20: 消息发送完成。
+    需要发送自动建议时，正文结束后不能发送 10，只在 20 状态携带 suggest_prompt。"""
     id: str | None = None
     """第一条不用填写，第二条需要填写第一个分片返回的 msgID"""
     index: int
