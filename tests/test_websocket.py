@@ -152,11 +152,18 @@ def _make_bot(adapter: Adapter) -> Bot:
 GATEWAY_URL = URL("wss://api.bot.qq.com/websocket")
 
 
-def _gateway_info(*, remaining: int = 1, shards: int = 2) -> SimpleNamespace:
+def _gateway_info(
+    *,
+    remaining: int = 1,
+    shards: int = 2,
+    max_concurrency: int = 1,
+) -> SimpleNamespace:
     return SimpleNamespace(
         url="wss://api.bot.qq.com/websocket",
         shards=shards,
-        session_start_limit=SimpleNamespace(remaining=remaining, max_concurrency=1),
+        session_start_limit=SimpleNamespace(
+            remaining=remaining, max_concurrency=max_concurrency
+        ),
     )
 
 
@@ -421,6 +428,49 @@ async def test_run_bot_websocket_stops_when_session_start_limit_exhausted(
 
 
 @pytest.mark.asyncio
+async def test_run_bot_websocket_caps_shards_and_throttles_sessions(monkeypatch):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    all_sockets = [
+        ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
+        for _ in range(3)
+    ]
+    pending_sockets = list(all_sockets)
+    adapter = _make_adapter(lambda: pending_sockets.pop(0))
+    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
+        qq_custom_gateway_url=None
+    )
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr(
+        Bot,
+        "shard_url_get",
+        AsyncMock(return_value=_gateway_info(remaining=3, shards=5, max_concurrency=2)),
+    )
+    monkeypatch.setattr(
+        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
+    )
+    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
+
+    await adapter.run_bot_websocket(bot_info)
+    tasks = list(adapter.tasks)
+    await asyncio.wait_for(asyncio.gather(*tasks), timeout=1)
+
+    assert not pending_sockets
+    assert [sock.sent[0]["d"]["shard"] for sock in all_sockets] == [
+        [0, 3],
+        [1, 3],
+        [2, 3],
+    ]
+    # max_concurrency=2：前两个连接后等待 5s，第三个连接是最后一批无需再等
+    assert sleeps == [5.0]
+
+
+@pytest.mark.asyncio
 async def test_run_bot_websocket_manual_shard_disconnects_on_fatal_close(monkeypatch):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
     hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
@@ -450,7 +500,7 @@ async def test_run_bot_websocket_sharded_keeps_bot_connected(monkeypatch):
     real_sleep = asyncio.sleep
 
     async def skip_shard_delay(delay):
-        if delay == 1:
+        if delay == 5:
             return
         await real_sleep(delay)
 
@@ -465,7 +515,9 @@ async def test_run_bot_websocket_sharded_keeps_bot_connected(monkeypatch):
     adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
         qq_custom_gateway_url=None
     )
-    monkeypatch.setattr(Bot, "shard_url_get", AsyncMock(return_value=_gateway_info()))
+    monkeypatch.setattr(
+        Bot, "shard_url_get", AsyncMock(return_value=_gateway_info(remaining=2))
+    )
     monkeypatch.setattr(
         Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
     )
