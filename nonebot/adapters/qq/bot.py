@@ -36,6 +36,7 @@ from .event import (
     FriendAddEvent,
     GroupAddRobotEvent,
     GroupAtMessageCreateEvent,
+    GroupBotRecvScopeChangeEvent,
     GroupMemberAddEvent,
     GroupMessageCreateEvent,
     GroupMsgReceiveEvent,
@@ -1241,8 +1242,9 @@ class Bot(BaseBot):
                 msg_seq=event._reply_seq,
                 msg_ref_id=ref_idx,
             )
-        elif isinstance(event, GroupMsgReceiveEvent):
-            # 文档允许 GROUP_MSG_RECEIVE 事件通过 event_id 被动回复
+        elif isinstance(event, (GroupMsgReceiveEvent, GroupBotRecvScopeChangeEvent)):
+            # 文档允许 GROUP_BOT_RECV_SCOPE_CHANGE 通过 event_id 被动回复；
+            # GROUP_MSG_RECEIVE 已下线，保留历史兼容
             return await self.send_to_group(
                 group_openid=event.group_openid,
                 message=message,

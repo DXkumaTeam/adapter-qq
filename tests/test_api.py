@@ -13,6 +13,7 @@ from nonebot.adapters.qq.event import (
     C2CMessageCreateEvent,
     C2CMsgReceiveEvent,
     ForumThreadCreateEvent,
+    GroupBotRecvScopeChangeEvent,
     GroupMsgReceiveEvent,
     GuildMemberAddEvent,
     MessageReactionAddEvent,
@@ -210,6 +211,27 @@ async def test_send_replies_to_group_msg_receive_event():
         timestamp=datetime.now(timezone.utc),
         group_openid="GROUP",
         op_member_openid="OPERATOR",
+    )
+
+    await bot.send(event, "hi")
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/v2/groups/GROUP/messages"
+    assert request.json["content"] == "hi"
+    assert request.json["event_id"] == "EVENT"
+
+
+@pytest.mark.asyncio
+async def test_send_replies_to_group_bot_recv_scope_change_event():
+    bot, adapter = create_bot()
+    event = GroupBotRecvScopeChangeEvent(
+        event_id="EVENT",
+        timestamp=datetime.now(timezone.utc),
+        group_openid="GROUP",
+        op_member_openid="OPERATOR",
+        bot_openid="BOT",
+        recv_msg_setting="all",
+        previous_recv_msg_setting="only_mention",
     )
 
     await bot.send(event, "hi")
