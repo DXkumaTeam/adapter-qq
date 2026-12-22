@@ -185,7 +185,7 @@ class Adapter(BaseAdapter):
             )
             return
 
-        if (remain := gateway_info.session_start_limit.remaining) and remain <= 0:
+        if gateway_info.session_start_limit.remaining <= 0:
             log(
                 "ERROR",
                 "<r><bg #f8bbd0>Failed to establish connection to QQ "
