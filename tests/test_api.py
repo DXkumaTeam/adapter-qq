@@ -80,12 +80,44 @@ class CapturingAdapter:
         return await handler.func(bot, **data)
 
 
+def _bot_for_adapter(adapter: CapturingAdapter) -> Bot:
+    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
+    return Bot(adapter, "BOT", bot_info)  # type: ignore[arg-type]
+
+
+class TokenRefreshingAdapter(CapturingAdapter):
+    """鉴权接口返回递增 token，API 响应按给定顺序回放。"""
+
+    def __init__(self, api_responses: list[Response] | None = None):
+        super().__init__()
+        self.api_responses = list(api_responses or [])
+        self.api_calls = 0
+        self.api_auth_headers: list[str] = []
+
+    async def request(self, request: Request) -> Response:
+        self.requests.append(request)
+        if request.url.path.endswith("getAppAccessToken"):
+            token_calls = sum(
+                1 for r in self.requests if r.url.path.endswith("getAppAccessToken")
+            )
+            return Response(
+                200,
+                content=json.dumps(
+                    {"access_token": f"TOKEN{token_calls}", "expires_in": 7200}
+                ),
+            )
+        self.api_calls += 1
+        self.api_auth_headers.append(request.headers.get("Authorization", ""))
+        if self.api_responses:
+            return self.api_responses.pop(0)
+        return Response(200, content=json.dumps({"id": "OK"}))
+
+
 def create_bot(
     response_content: dict[str, Any] | None = None,
 ) -> tuple[Bot, CapturingAdapter]:
     adapter = CapturingAdapter(response_content)
-    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
-    return Bot(adapter, "BOT", bot_info), adapter  # type: ignore[arg-type]
+    return _bot_for_adapter(adapter), adapter
 
 
 CHANNEL_RESPONSE = {
@@ -566,6 +598,7 @@ async def test_c2c_stream_rejects_whitespace_only_content():
 
 def test_suggest_prompt_validation():
     assert SuggestPrompt(text="继续").text == "继续"
+    assert SuggestPrompt(text="字" * 20).text == "字" * 20
 
     with pytest.raises(ValueError, match="不能为空"):
         SuggestPrompt(text="  ")
@@ -581,6 +614,14 @@ async def test_post_c2c_messages_supports_suggest_prompt():
         openid="USER",
         msg_type=0,
         content="hi",
+        suggest_prompt=[SuggestPrompt(text="继续")],
+    )
+    assert adapter.requests[-1].json["suggest_prompt"] == [{"text": "继续"}]
+
+    await bot.post_c2c_messages(
+        openid="USER",
+        msg_type=2,
+        markdown=MessageMarkdown(content="**hi**"),
         suggest_prompt=[SuggestPrompt(text="继续")],
     )
     assert adapter.requests[-1].json["suggest_prompt"] == [{"text": "继续"}]
@@ -664,6 +705,14 @@ async def test_c2c_stream_empty_content_allows_suggest_prompt():
         await bot.send_to_c2c(
             openid="USER",
             message=MessageSegment.stream(20, "STREAM_ID", 2),
+        )
+
+    with pytest.raises(ValueError, match="20"):
+        await bot.send_to_c2c(
+            openid="USER",
+            message=MessageSegment.text("hi")
+            + MessageSegment.stream(10, "STREAM_ID", 1),
+            suggest_prompt=[SuggestPrompt(text="继续")],
         )
 
 
@@ -1001,37 +1050,45 @@ def test_201_is_treated_as_success():
 
 @pytest.mark.asyncio
 async def test_40011027_refreshes_token_and_retries_once():
-    class TokenExpiredAdapter(CapturingAdapter):
-        def __init__(self):
-            super().__init__()
-            self.api_calls = 0
-            self.api_auth_headers: list[str] = []
+    adapter = TokenRefreshingAdapter(
+        [
+            Response(
+                200,
+                content=json.dumps({"err_code": 40011027, "message": "token invalid"}),
+            )
+        ]
+    )
+    bot = _bot_for_adapter(adapter)
 
-        async def request(self, request: Request) -> Response:
-            self.requests.append(request)
-            if request.url.path.endswith("getAppAccessToken"):
-                tokens = [
-                    r for r in self.requests if r.url.path.endswith("getAppAccessToken")
-                ]
-                token = f"TOKEN{len(tokens)}"
-                return Response(
-                    200,
-                    content=json.dumps({"access_token": token, "expires_in": 7200}),
-                )
-            self.api_calls += 1
-            self.api_auth_headers.append(request.headers.get("Authorization", ""))
-            if self.api_calls == 1:
-                return Response(
-                    200,
-                    content=json.dumps(
-                        {"err_code": 40011027, "message": "token invalid"}
-                    ),
-                )
-            return Response(200, content=json.dumps({"id": "OK"}))
+    user = await bot.me()
 
-    adapter = TokenExpiredAdapter()
-    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
-    bot = Bot(adapter, "BOT", bot_info)  # type: ignore[arg-type]
+    assert user.id == "OK"
+    assert adapter.api_calls == 2
+    assert adapter.api_auth_headers == ["QQBot TOKEN1", "QQBot TOKEN2"]
+
+
+@pytest.mark.asyncio
+async def test_40011027_retries_only_once():
+    expired = json.dumps({"err_code": 40011027, "message": "token invalid"})
+    adapter = TokenRefreshingAdapter(
+        [Response(200, content=expired), Response(200, content=expired)]
+    )
+    bot = _bot_for_adapter(adapter)
+
+    with pytest.raises(ActionFailed) as exc_info:
+        await bot.me()
+
+    assert exc_info.value.code == 40011027
+    assert adapter.api_calls == 2
+    assert adapter.api_auth_headers == ["QQBot TOKEN1", "QQBot TOKEN2"]
+
+
+@pytest.mark.asyncio
+async def test_401_refreshes_token_and_retries_once():
+    adapter = TokenRefreshingAdapter(
+        [Response(401, content=json.dumps({"message": "unauthorized"}))]
+    )
+    bot = _bot_for_adapter(adapter)
 
     user = await bot.me()
 
@@ -1042,33 +1099,40 @@ async def test_40011027_refreshes_token_and_retries_once():
 
 @pytest.mark.asyncio
 async def test_other_error_code_does_not_refresh_token():
-    class RejectedAdapter(CapturingAdapter):
-        def __init__(self):
-            super().__init__()
-            self.api_calls = 0
-
-        async def request(self, request: Request) -> Response:
-            self.requests.append(request)
-            if request.url.path.endswith("getAppAccessToken"):
-                return Response(
-                    200,
-                    content=json.dumps({"access_token": "TOKEN", "expires_in": 7200}),
-                )
-            self.api_calls += 1
-            return Response(
+    adapter = TokenRefreshingAdapter(
+        [
+            Response(
                 200,
                 content=json.dumps({"err_code": 40054013, "message": "rejected"}),
             )
-
-    adapter = RejectedAdapter()
-    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
-    bot = Bot(adapter, "BOT", bot_info)  # type: ignore[arg-type]
+        ]
+    )
+    bot = _bot_for_adapter(adapter)
 
     with pytest.raises(ActionFailed) as exc_info:
         await bot.me()
 
     assert exc_info.value.code == 40054013
     assert adapter.api_calls == 1
+    assert adapter.api_auth_headers == ["QQBot TOKEN1"]
+
+
+@pytest.mark.asyncio
+async def test_40011027_with_auth_false_does_not_refresh():
+    adapter = TokenRefreshingAdapter(
+        [Response(200, content=json.dumps({"err_code": 40011027}))]
+    )
+    bot = _bot_for_adapter(adapter)
+
+    with pytest.raises(ActionFailed) as exc_info:
+        await bot.put_upload_part(
+            presigned_url="https://upload.example.com/part", data=b"chunk"
+        )
+
+    assert exc_info.value.code == 40011027
+    assert adapter.api_calls == 1
+    assert adapter.api_auth_headers == [""]
+    assert all(not r.url.path.endswith("getAppAccessToken") for r in adapter.requests)
 
 
 @pytest.mark.asyncio
