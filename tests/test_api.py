@@ -45,6 +45,7 @@ from nonebot.adapters.qq.models import (
     QQMessage,
     SetMemberMuteState,
     SubMenuItem,
+    SuggestPrompt,
 )
 
 
@@ -538,6 +539,109 @@ async def test_c2c_stream_rejects_whitespace_only_content():
         await bot.send_to_c2c(
             openid="USER",
             message=MessageSegment.text("  ") + MessageSegment.stream(1, None, 0),
+        )
+
+
+def test_suggest_prompt_validation():
+    assert SuggestPrompt(text="继续").text == "继续"
+
+    with pytest.raises(ValueError, match="不能为空"):
+        SuggestPrompt(text="  ")
+    with pytest.raises(ValueError, match="20"):
+        SuggestPrompt(text="字" * 21)
+
+
+@pytest.mark.asyncio
+async def test_post_c2c_messages_supports_suggest_prompt():
+    bot, adapter = create_bot()
+
+    await bot.post_c2c_messages(
+        openid="USER",
+        msg_type=0,
+        content="hi",
+        suggest_prompt=[SuggestPrompt(text="继续")],
+    )
+    assert adapter.requests[-1].json["suggest_prompt"] == [{"text": "继续"}]
+
+    with pytest.raises(ValueError, match="3"):
+        await bot.post_c2c_messages(
+            openid="USER",
+            msg_type=0,
+            content="hi",
+            suggest_prompt=[SuggestPrompt(text=str(i)) for i in range(4)],
+        )
+    with pytest.raises(ValueError, match="msg_type=0/2"):
+        await bot.post_c2c_messages(
+            openid="USER",
+            msg_type=7,
+            suggest_prompt=[SuggestPrompt(text="继续")],
+        )
+
+
+@pytest.mark.asyncio
+async def test_send_to_c2c_passes_suggest_prompt():
+    bot, adapter = create_bot()
+
+    await bot.send_to_c2c(
+        openid="USER",
+        message="hi",
+        suggest_prompt=[SuggestPrompt(text="继续")],
+    )
+
+    assert adapter.requests[-1].json["suggest_prompt"] == [{"text": "继续"}]
+
+
+@pytest.mark.asyncio
+async def test_post_stream_messages_supports_suggest_prompt():
+    bot, adapter = create_bot({"id": "STREAM"})
+
+    await bot.post_stream_messages(
+        openid="USER",
+        content_raw="",
+        index=2,
+        input_state=20,
+        stream_msg_id="STREAM_ID",
+        suggest_prompt=[SuggestPrompt(text="继续")],
+    )
+    assert adapter.requests[-1].json["suggest_prompt"] == [{"text": "继续"}]
+
+    with pytest.raises(ValueError, match="20"):
+        await bot.post_stream_messages(
+            openid="USER",
+            content_raw="hi",
+            index=0,
+            input_state=10,
+            suggest_prompt=[SuggestPrompt(text="继续")],
+        )
+    with pytest.raises(ValueError, match="3"):
+        await bot.post_stream_messages(
+            openid="USER",
+            content_raw="",
+            index=2,
+            input_state=20,
+            suggest_prompt=[SuggestPrompt(text=str(i)) for i in range(4)],
+        )
+
+
+@pytest.mark.asyncio
+async def test_c2c_stream_empty_content_allows_suggest_prompt():
+    bot, adapter = create_bot({"id": "STREAM"})
+
+    await bot.send_to_c2c(
+        openid="USER",
+        message=MessageSegment.stream(20, "STREAM_ID", 2),
+        suggest_prompt=[SuggestPrompt(text="继续")],
+    )
+
+    data = adapter.requests[-1].json
+    assert data["content_raw"] == ""
+    assert data["input_state"] == 20
+    assert data["suggest_prompt"] == [{"text": "继续"}]
+
+    with pytest.raises(MessageSegmentConflict, match="至少需要"):
+        await bot.send_to_c2c(
+            openid="USER",
+            message=MessageSegment.stream(20, "STREAM_ID", 2),
         )
 
 
