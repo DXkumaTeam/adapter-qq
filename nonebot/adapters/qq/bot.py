@@ -154,6 +154,9 @@ if TYPE_CHECKING:
 # 分片转存 BDH 通道异常，请重试
 FILE_BDH_ERROR_CODE = 40093001
 
+# AccessToken 无效或过期，文档要求刷新 token 后重试一次
+TOKEN_INVALID_ERROR_CODE = 40011027
+
 QQMessageType: TypeAlias = Literal[0, 1, 2, 3, 4, 6, 7, 8]
 GroupMessageType: TypeAlias = Literal[0, 1, 2, 3, 4, 7, 8]
 
@@ -1387,8 +1390,11 @@ class Bot(BaseBot):
         try:
             result = self._handle_response(response)
             return response if return_response else result
-        except UnauthorizedException as e:
-            if not with_auth:
+        except ActionFailed as e:
+            if not with_auth or not (
+                isinstance(e, UnauthorizedException)
+                or str(e.code) == str(TOKEN_INVALID_ERROR_CODE)
+            ):
                 raise
             log("DEBUG", "Access token expired, try to refresh it.")
 

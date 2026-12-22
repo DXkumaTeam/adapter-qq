@@ -1000,6 +1000,78 @@ def test_201_is_treated_as_success():
 
 
 @pytest.mark.asyncio
+async def test_40011027_refreshes_token_and_retries_once():
+    class TokenExpiredAdapter(CapturingAdapter):
+        def __init__(self):
+            super().__init__()
+            self.api_calls = 0
+            self.api_auth_headers: list[str] = []
+
+        async def request(self, request: Request) -> Response:
+            self.requests.append(request)
+            if request.url.path.endswith("getAppAccessToken"):
+                tokens = [
+                    r for r in self.requests if r.url.path.endswith("getAppAccessToken")
+                ]
+                token = f"TOKEN{len(tokens)}"
+                return Response(
+                    200,
+                    content=json.dumps({"access_token": token, "expires_in": 7200}),
+                )
+            self.api_calls += 1
+            self.api_auth_headers.append(request.headers.get("Authorization", ""))
+            if self.api_calls == 1:
+                return Response(
+                    200,
+                    content=json.dumps(
+                        {"err_code": 40011027, "message": "token invalid"}
+                    ),
+                )
+            return Response(200, content=json.dumps({"id": "OK"}))
+
+    adapter = TokenExpiredAdapter()
+    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
+    bot = Bot(adapter, "BOT", bot_info)  # type: ignore[arg-type]
+
+    user = await bot.me()
+
+    assert user.id == "OK"
+    assert adapter.api_calls == 2
+    assert adapter.api_auth_headers == ["QQBot TOKEN1", "QQBot TOKEN2"]
+
+
+@pytest.mark.asyncio
+async def test_other_error_code_does_not_refresh_token():
+    class RejectedAdapter(CapturingAdapter):
+        def __init__(self):
+            super().__init__()
+            self.api_calls = 0
+
+        async def request(self, request: Request) -> Response:
+            self.requests.append(request)
+            if request.url.path.endswith("getAppAccessToken"):
+                return Response(
+                    200,
+                    content=json.dumps({"access_token": "TOKEN", "expires_in": 7200}),
+                )
+            self.api_calls += 1
+            return Response(
+                200,
+                content=json.dumps({"err_code": 40054013, "message": "rejected"}),
+            )
+
+    adapter = RejectedAdapter()
+    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
+    bot = Bot(adapter, "BOT", bot_info)  # type: ignore[arg-type]
+
+    with pytest.raises(ActionFailed) as exc_info:
+        await bot.me()
+
+    assert exc_info.value.code == 40054013
+    assert adapter.api_calls == 1
+
+
+@pytest.mark.asyncio
 async def test_media_image_put_sets_content_type():
     bot, adapter = create_bot()
 
