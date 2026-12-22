@@ -152,6 +152,14 @@ def _make_bot(adapter: Adapter) -> Bot:
 GATEWAY_URL = URL("wss://api.bot.qq.com/websocket")
 
 
+def _gateway_info(*, remaining: int = 1, shards: int = 2) -> SimpleNamespace:
+    return SimpleNamespace(
+        url="wss://api.bot.qq.com/websocket",
+        shards=shards,
+        session_start_limit=SimpleNamespace(remaining=remaining, max_concurrency=1),
+    )
+
+
 async def _run_forward_ws(
     adapter: Adapter,
     bot: Bot,
@@ -390,22 +398,26 @@ async def test_manual_shard_invalid_session_resets_bot():
 
 
 @pytest.mark.asyncio
-async def test_run_bot_websocket_stops_when_session_start_limit_exhausted(monkeypatch):
-    adapter = _make_adapter(lambda: None)
+@pytest.mark.parametrize("remaining", [0, -1])
+async def test_run_bot_websocket_stops_when_session_start_limit_exhausted(
+    monkeypatch, remaining
+):
+    ws_calls: list[None] = []
+    adapter = _make_adapter(lambda: ws_calls.append(None))
     adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
         qq_custom_gateway_url=None
     )
-    gateway_info = SimpleNamespace(
-        url="wss://api.bot.qq.com/websocket",
-        shards=2,
-        session_start_limit=SimpleNamespace(remaining=0, max_concurrency=1),
+    monkeypatch.setattr(
+        Bot,
+        "shard_url_get",
+        AsyncMock(return_value=_gateway_info(remaining=remaining)),
     )
-    monkeypatch.setattr(Bot, "shard_url_get", AsyncMock(return_value=gateway_info))
     bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
 
     await adapter.run_bot_websocket(bot_info)
 
     assert not adapter.tasks
+    assert not ws_calls
 
 
 @pytest.mark.asyncio
@@ -417,12 +429,7 @@ async def test_run_bot_websocket_manual_shard_disconnects_on_fatal_close(monkeyp
     adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
         qq_custom_gateway_url=None
     )
-    gateway_info = SimpleNamespace(
-        url="wss://api.bot.qq.com/websocket",
-        shards=2,
-        session_start_limit=SimpleNamespace(remaining=1, max_concurrency=1),
-    )
-    monkeypatch.setattr(Bot, "shard_url_get", AsyncMock(return_value=gateway_info))
+    monkeypatch.setattr(Bot, "shard_url_get", AsyncMock(return_value=_gateway_info()))
     monkeypatch.setattr(
         Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
     )
@@ -458,12 +465,7 @@ async def test_run_bot_websocket_sharded_keeps_bot_connected(monkeypatch):
     adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
         qq_custom_gateway_url=None
     )
-    gateway_info = SimpleNamespace(
-        url="wss://api.bot.qq.com/websocket",
-        shards=2,
-        session_start_limit=SimpleNamespace(remaining=1, max_concurrency=1),
-    )
-    monkeypatch.setattr(Bot, "shard_url_get", AsyncMock(return_value=gateway_info))
+    monkeypatch.setattr(Bot, "shard_url_get", AsyncMock(return_value=_gateway_info()))
     monkeypatch.setattr(
         Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
     )
