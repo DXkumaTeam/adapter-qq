@@ -472,6 +472,13 @@ class Adapter(BaseAdapter):
             )
             if isinstance(payload, Dispatch):
                 self.dispatch_event(bot, payload)
+            elif isinstance(payload, Heartbeat):
+                log("TRACE", "Received heartbeat from server")
+                heartbeat = type_validate_python(Heartbeat, {"data": state.sequence})
+                try:
+                    await ws.send(self.payload_to_json(heartbeat))
+                except Exception as e:
+                    log("WARNING", "Error while replying heartbeat, Ignored!", e)
             elif isinstance(payload, HeartbeatAck):
                 log("TRACE", "Heartbeat ACK")
                 continue

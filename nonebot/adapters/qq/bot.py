@@ -2617,7 +2617,7 @@ class Bot(BaseBot):
                 {
                     "title": title,
                     "content": (
-                        content.json(exclude_none=True)
+                        json.dumps(model_dump(content, exclude_none=True))
                         if isinstance(content, RichText)
                         else content
                     ),

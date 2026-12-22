@@ -379,6 +379,23 @@ async def test_manual_shard_single_connection_disconnects_on_fatal_close(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_loop_replies_to_server_heartbeat():
+    adapter = _make_adapter(lambda: None)
+    bot = _make_bot(adapter)
+    state = _ConnectionState(
+        session_id="SESSION_1",
+        sequence=42,
+        shard=(0, 1),
+        single_connection=True,
+    )
+    ws = ScriptedWebSocket([json.dumps({"op": 1, "d": 42}), json.dumps({"op": 7})])
+
+    await adapter._loop(bot, ws, state)  # type: ignore[arg-type]
+
+    assert ws.sent == [{"op": 1, "d": 42}]
+
+
+@pytest.mark.asyncio
 async def test_manual_shard_invalid_session_resets_bot():
     adapter = _make_adapter(lambda: None)
     bot = _make_bot(adapter)
