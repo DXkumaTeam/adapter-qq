@@ -1136,6 +1136,102 @@ async def test_40011027_with_auth_false_does_not_refresh():
 
 
 @pytest.mark.asyncio
+async def test_server_error_retries_with_exponential_backoff_and_cap(monkeypatch):
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr("nonebot.adapters.qq.bot.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr("nonebot.adapters.qq.bot.random.uniform", lambda a, b: 0.25)
+    server_error = json.dumps({"err_code": 50000001, "message": "internal error"})
+    adapter = TokenRefreshingAdapter(
+        [Response(200, content=server_error) for _ in range(3)]
+    )
+    bot = _bot_for_adapter(adapter)
+
+    with pytest.raises(ActionFailed) as exc_info:
+        await bot.me()
+
+    assert exc_info.value.code == 50000001
+    assert adapter.api_calls == 3
+    assert adapter.api_auth_headers == ["QQBot TOKEN1"] * 3
+    assert sleeps == [1.25, 2.25]
+
+
+@pytest.mark.asyncio
+async def test_server_error_retry_reuses_msg_id_and_msg_seq(monkeypatch):
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr("nonebot.adapters.qq.bot.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr("nonebot.adapters.qq.bot.random.uniform", lambda a, b: 0.0)
+
+    class FlakyAdapter(CapturingAdapter):
+        def __init__(self):
+            super().__init__()
+            self.api_calls = 0
+            self.bodies: list[dict[str, Any]] = []
+
+        async def request(self, request: Request) -> Response:
+            self.requests.append(request)
+            if request.url.path.endswith("getAppAccessToken"):
+                return Response(
+                    200,
+                    content=json.dumps({"access_token": "TOKEN", "expires_in": 7200}),
+                )
+            self.api_calls += 1
+            self.bodies.append(dict(request.json))
+            if self.api_calls == 1:
+                return Response(
+                    200,
+                    content=json.dumps(
+                        {"err_code": 50000001, "message": "internal error"}
+                    ),
+                )
+            return Response(200, content=json.dumps({"id": "MSG"}))
+
+    adapter = FlakyAdapter()
+    bot = _bot_for_adapter(adapter)
+    event = type_validate_python(
+        C2CMessageCreateEvent,
+        {
+            "id": "MESSAGE",
+            "content": "hi",
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "author": {"id": "AUTHOR_ID", "user_openid": "USER_OPENID"},
+        },
+    )
+
+    await bot.send(event, "hi")
+
+    assert adapter.api_calls == 2
+    assert sleeps == [1.0]
+    assert adapter.bodies[0]["msg_id"] == "MESSAGE"
+    assert adapter.bodies[0]["msg_seq"] == 1
+    assert adapter.bodies[1]["msg_id"] == "MESSAGE"
+    assert adapter.bodies[1]["msg_seq"] == 1
+
+
+def test_action_failed_trace_id_falls_back_to_body():
+    body_response = Response(
+        400, content=json.dumps({"err_code": 1, "trace_id": "BODY"})
+    )
+    assert ActionFailed(body_response).trace_id == "BODY"
+
+    header_response = Response(
+        400,
+        headers={"X-Tps-trace-ID": "HEADER"},
+        content=json.dumps({"trace_id": "BODY"}),
+    )
+    assert ActionFailed(header_response).trace_id == "HEADER"
+
+    assert ActionFailed(Response(400, content="not json")).trace_id is None
+
+
+@pytest.mark.asyncio
 async def test_media_image_put_sets_content_type():
     bot, adapter = create_bot()
 
