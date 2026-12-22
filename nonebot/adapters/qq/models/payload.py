@@ -142,6 +142,7 @@ class WebhookVerify(Payload):
 PayloadType = (
     Annotated[
         Dispatch
+        | Heartbeat
         | Reconnect
         | InvalidSession
         | Hello

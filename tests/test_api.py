@@ -46,6 +46,9 @@ from nonebot.adapters.qq.models import (
     PanelRecord,
     PostC2CFilesPrepareReturn,
     QQMessage,
+    RichObject,
+    RichText,
+    RichTextInfo,
     SetMemberMuteState,
     SubMenuItem,
     SuggestPrompt,
@@ -2004,6 +2007,23 @@ async def test_guild_role_and_audio_validations():
     )
     assert adapter.requests[-1].url.path == "/channels/CHANNEL/audio"
     assert adapter.requests[-1].json["audio_url"] == "https://example.com/a.mp3"
+
+
+@pytest.mark.asyncio
+async def test_put_thread_serializes_rich_text():
+    bot, adapter = create_bot({"task_id": "TASK", "create_time": "1645503180"})
+    content = RichText(
+        rich_objects=[RichObject(type=1, text_info=RichTextInfo(text="hi"))]
+    )
+
+    await bot.put_thread(channel_id="CHANNEL", title="title", content=content, format=4)
+
+    request = adapter.requests[-1]
+    assert request.url.path == "/channels/CHANNEL/threads"
+    assert request.json["format"] == 4
+    assert json.loads(request.json["content"]) == {
+        "rich_objects": [{"type": 1, "text_info": {"text": "hi"}}]
+    }
 
 
 def test_api_permission_auth_status_is_int():
