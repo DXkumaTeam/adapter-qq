@@ -960,7 +960,7 @@ async def test_small_local_file_uses_direct_upload_with_file_name():
         request for request in adapter.requests if request.url.path.endswith("/files")
     )
     assert request.url.path == "/v2/users/USER/files"
-    assert request.json["file_name"] == "default.bin"
+    assert request.json["file_name"] == "image.png"
     assert request.json["file_type"] == 1
     assert request.json["file_data"]
 
@@ -988,7 +988,7 @@ async def test_large_local_file_uses_chunked_upload():
     file_request = next(
         request for request in adapter.requests if request.url.path.endswith("/files")
     )
-    assert file_request.json["file_name"] == "default.bin"
+    assert file_request.json["file_name"] == "image.png"
     assert file_request.json["file_type"] == 1
     assert file_request.json["upload_id"] == "UPLOAD"
     assert file_request.json["srv_send_msg"] is False
@@ -1019,10 +1019,82 @@ async def test_large_group_file_uses_chunked_upload_with_file_type():
     file_request = next(
         request for request in adapter.requests if request.url.path.endswith("/files")
     )
-    assert file_request.json["file_name"] == "default.bin"
+    assert file_request.json["file_name"] == "video.mp4"
     assert file_request.json["file_type"] == 2
     assert file_request.json["upload_id"] == "UPLOAD"
     assert file_request.json["srv_send_msg"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("segment", "expected_name"),
+    [
+        (MessageSegment.file_image(b"data"), "image.png"),
+        (MessageSegment.file_image(b"\xff\xd8\xff\xe0data"), "image.jpg"),
+        (MessageSegment.file_video(b"data"), "video.mp4"),
+        (MessageSegment.file_audio(b"data"), "audio.silk"),
+        (MessageSegment.file_file(b"data"), "default.bin"),
+    ],
+)
+async def test_default_file_name_matches_file_type(segment, expected_name):
+    bot, adapter = create_bot({"file_info": "INFO"})
+
+    await bot.send_to_c2c(openid="USER", message=segment)
+
+    request = next(
+        request for request in adapter.requests if request.url.path.endswith("/files")
+    )
+    assert request.json["file_name"] == expected_name
+
+
+@pytest.mark.asyncio
+async def test_file_upload_endpoints_validate_direct_upload_fields():
+    bot, adapter = create_bot({"file_info": "INFO"})
+
+    with pytest.raises(ValueError, match="file_name"):
+        await bot.post_c2c_files(openid="USER", file_type=1, file_data=b"data")
+    with pytest.raises(ValueError, match="file_name"):
+        await bot.post_c2c_files(openid="USER", file_type=1, upload_id="UPLOAD")
+    with pytest.raises(ValueError, match="5000000"):
+        await bot.post_c2c_files(
+            openid="USER",
+            file_type=1,
+            file_data=b"x" * (5 * 1000 * 1000 + 1),
+            file_name="big.png",
+        )
+    with pytest.raises(ValueError, match="http"):
+        await bot.post_c2c_files(
+            openid="USER", file_type=1, url="ftp://example.com/a.png"
+        )
+    with pytest.raises(ValueError, match="必须提供"):
+        await bot.post_c2c_files(openid="USER", file_type=1)
+    with pytest.raises(ValueError, match="file_name"):
+        await bot.post_group_files(group_openid="GROUP", file_type=1, file_data=b"data")
+    with pytest.raises(ValueError, match="必须提供"):
+        await bot.post_group_files(group_openid="GROUP", file_type=1)
+
+    await bot.post_c2c_files(
+        openid="USER", file_type=1, file_data=b"data", file_name="a.png"
+    )
+    assert adapter.requests[-1].json["file_name"] == "a.png"
+    await bot.post_group_files(
+        group_openid="GROUP", file_type=1, url="https://example.com/a.png"
+    )
+    assert adapter.requests[-1].json["url"] == "https://example.com/a.png"
+
+
+@pytest.mark.asyncio
+async def test_post_c2c_messages_rejects_wakeup_with_msg_or_event():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="is_wakeup"):
+        await bot.post_c2c_messages(
+            openid="USER", msg_type=0, content="hi", msg_id="MSG", is_wakeup=True
+        )
+    with pytest.raises(ValueError, match="is_wakeup"):
+        await bot.post_c2c_messages(
+            openid="USER", msg_type=0, content="hi", event_id="EVENT", is_wakeup=True
+        )
 
 
 @pytest.mark.asyncio
