@@ -172,6 +172,13 @@ QQMessageType: TypeAlias = Literal[0, 1, 2, 3, 4, 6, 7, 8]
 GroupMessageType: TypeAlias = Literal[0, 1, 2, 3, 4, 7, 8]
 
 DEFAULT_FILENAME = "default.bin"
+# 富媒体默认文件名需带对应类型的扩展名：图片 png/jpg、视频 mp4、语音 silk
+DEFAULT_FILENAMES = {
+    1: "image.png",
+    2: "video.mp4",
+    3: "audio.silk",
+    4: DEFAULT_FILENAME,
+}
 
 # 文档规定 file_data 二进制直传上限为 5 MB，超过后走分片上传
 FILE_UPLOAD_DIRECT_LIMIT = 5 * 1000 * 1000
@@ -244,6 +251,41 @@ _MEDIA_SEGMENT_TYPES = (
 
 def _str_or_none(value: Any) -> str | None:
     return str(value) if value is not None else None
+
+
+def _default_file_name(file_type: int | None, data: bytes | str | None = None) -> str:
+    if file_type == 1 and isinstance(data, bytes) and data.startswith(b"\xff\xd8\xff"):
+        return "image.jpg"
+    return DEFAULT_FILENAMES.get(file_type, DEFAULT_FILENAME)
+
+
+def _validate_file_upload(
+    *,
+    file_type: int | None,
+    url: str | None,
+    file_data: str | bytes | None,
+    file_name: str | None,
+    upload_id: str | None,
+) -> None:
+    if upload_id is not None:
+        if not file_name:
+            raise ValueError("分片上传合并时 file_name 必填")
+        return
+    if file_type is None:
+        raise ValueError("file_type must be provided if upload_id is not provided")
+    if file_data is not None:
+        if not file_name:
+            raise ValueError("二进制上传时 file_name 必填")
+        if isinstance(file_data, bytes) and len(file_data) > FILE_UPLOAD_DIRECT_LIMIT:
+            raise ValueError(
+                f"二进制直传 file_data 不能超过 {FILE_UPLOAD_DIRECT_LIMIT} 字节，"
+                "超过请使用 URL 或分片上传"
+            )
+    elif url is not None:
+        if urlparse(url).scheme not in ("http", "https"):
+            raise ValueError("媒体 url 必须为 http/https 地址")
+    else:
+        raise ValueError("必须提供 url、file_data 或 upload_id 之一")
 
 
 def _is_retryable_server_error(code: Any) -> bool:
@@ -696,8 +738,11 @@ class Bot(BaseBot):
             file_segment = file_file[-1]
 
         if file_segment is not None:
-            kwargs["file_data"] = file_segment.data["content"]
-            kwargs["file_name"] = file_segment.data["file_name"] or DEFAULT_FILENAME
+            content = file_segment.data["content"]
+            kwargs["file_data"] = content
+            kwargs["file_name"] = file_segment.data["file_name"] or _default_file_name(
+                kwargs.get("file_type"), content
+            )
         elif url := kwargs.get("url"):
             if urlparse(url).scheme not in ("http", "https"):
                 raise ValueError("媒体 url 必须为 http/https 地址")
@@ -2663,6 +2708,8 @@ class Bot(BaseBot):
 
         if msg_id is not None and event_id is not None:
             raise ValueError("msg_id 与 event_id 必须二选一")
+        if is_wakeup and (msg_id is not None or event_id is not None):
+            raise ValueError("is_wakeup 与 msg_id/event_id 互斥")
 
         suggest_json = _dump_suggest_prompt(suggest_prompt)
         if suggest_json is not None and msg_type not in (0, 2):
@@ -2750,6 +2797,13 @@ class Bot(BaseBot):
         file_name: str | None = None,
         upload_id: str | None = None,
     ) -> PostC2CFilesReturn:
+        _validate_file_upload(
+            file_type=file_type,
+            url=url,
+            file_data=file_data,
+            file_name=file_name,
+            upload_id=upload_id,
+        )
         if isinstance(file_data, bytes):
             file_data = b64encode(file_data).decode()
 
@@ -2762,8 +2816,6 @@ class Bot(BaseBot):
                     "srv_send_msg": srv_send_msg,
                 }
             )
-        elif file_type is None:
-            raise ValueError("file_type must be provided if upload_id is not provided")
         else:
             data = exclude_none(
                 {
@@ -3257,6 +3309,13 @@ class Bot(BaseBot):
         file_name: str | None = None,
         upload_id: str | None = None,
     ) -> PostGroupFilesReturn:
+        _validate_file_upload(
+            file_type=file_type,
+            url=url,
+            file_data=file_data,
+            file_name=file_name,
+            upload_id=upload_id,
+        )
         if isinstance(file_data, bytes):
             file_data = b64encode(file_data).decode()
 
@@ -3269,8 +3328,6 @@ class Bot(BaseBot):
                     "srv_send_msg": srv_send_msg,
                 }
             )
-        elif file_type is None:
-            raise ValueError("file_type must be provided if upload_id is not provided")
         else:
             data = exclude_none(
                 {
