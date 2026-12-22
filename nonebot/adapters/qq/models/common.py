@@ -137,6 +137,20 @@ class MessageCard(BaseModel):
     content: MessageCardContent
 
 
+class SuggestPrompt(BaseModel):
+    text: str
+    """建议文本，点击后直接作为用户消息发送。"""
+
+    @field_validator("text")
+    @classmethod
+    def check_text(cls, v: str):
+        if not v.strip():
+            raise ValueError("suggest_prompt.text 不能为空")
+        if len(v) > 20:
+            raise ValueError("suggest_prompt 每条建议最多 20 个汉字")
+        return v
+
+
 # Typing state
 class InputNotify(BaseModel):
     input_type: Literal[1] = 1
@@ -355,4 +369,5 @@ __all__ = [
     "Modal",
     "Permission",
     "RenderData",
+    "SuggestPrompt",
 ]

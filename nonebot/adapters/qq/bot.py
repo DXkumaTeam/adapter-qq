@@ -138,6 +138,7 @@ from .models import (
     SetMemberMuteState,
     ShardUrlGetReturn,
     SpeakPermission,
+    SuggestPrompt,
     UrlGetReturn,
     User,
     UserInfoReturn,
@@ -228,6 +229,16 @@ _MEDIA_SEGMENT_TYPES = (
 
 def _str_or_none(value: Any) -> str | None:
     return str(value) if value is not None else None
+
+
+def _dump_suggest_prompt(
+    suggest_prompt: list[SuggestPrompt] | None,
+) -> list[dict[str, Any]] | None:
+    if not suggest_prompt:
+        return None
+    if len(suggest_prompt) > 3:
+        raise ValueError("suggest_prompt 一个消息最多 3 个自动建议")
+    return [model_dump(item, exclude_none=True) for item in suggest_prompt]
 
 
 async def _check_reply(
@@ -1056,6 +1067,7 @@ class Bot(BaseBot):
         event_id: str | None = None,
         msg_ref_id: str | None = None,
         is_wakeup: bool | None = None,
+        suggest_prompt: list[SuggestPrompt] | None = None,
     ) -> PostC2CMessagesReturn | PostC2CFilesReturn:
         message = self._prepare_message(message)
         self._check_empty_message(message)
@@ -1096,9 +1108,10 @@ class Bot(BaseBot):
                 )
             else:
                 content_raw = kwargs.get("content") or ""
-            if not content_raw.strip():
+            if not content_raw.strip() and not (stream.state == 20 and suggest_prompt):
                 raise MessageSegmentConflict(
                     "stream 段至少需要一段文本或 content 形式的 markdown 内容"
+                    "（状态 20 携带 suggest_prompt 时可为空）"
                 )
             return await self.post_stream_messages(
                 openid=openid,
@@ -1112,6 +1125,7 @@ class Bot(BaseBot):
                 msg_id=msg_id,
                 msg_seq=msg_seq,
                 is_wakeup=is_wakeup,
+                suggest_prompt=suggest_prompt,
             )
         msg_type = self._resolve_qq_msg_type(message, kwargs, is_group=False)
         kwargs["media"] = await self._build_qq_media(
@@ -1131,6 +1145,7 @@ class Bot(BaseBot):
             msg_seq=msg_seq,
             event_id=event_id,
             is_wakeup=is_wakeup,
+            suggest_prompt=suggest_prompt,
             **kwargs,
         )
 
@@ -2587,6 +2602,7 @@ class Bot(BaseBot):
         action_button: MessageActionButton | None = None,
         card: MessageCard | None = None,
         input_notify: InputNotify | None = None,
+        suggest_prompt: list[SuggestPrompt] | None = None,
         is_wakeup: bool | None = None,
         event_id: str | None = None,
         msg_id: str | None = None,
@@ -2604,6 +2620,12 @@ class Bot(BaseBot):
 
         if msg_id is not None and event_id is not None:
             raise ValueError("msg_id 与 event_id 必须二选一")
+
+        suggest_json = _dump_suggest_prompt(suggest_prompt)
+        if suggest_json is not None and msg_type not in (0, 2):
+            raise ValueError(
+                "suggest_prompt 只能用于文本或 Markdown 消息（msg_type=0/2）"
+            )
 
         json_data = exclude_none(
             {
@@ -2657,6 +2679,7 @@ class Bot(BaseBot):
                     if input_notify is not None
                     else None
                 ),
+                "suggest_prompt": suggest_json,
                 "is_wakeup": is_wakeup,
                 "event_id": event_id,
                 "msg_id": msg_id,
@@ -3036,6 +3059,7 @@ class Bot(BaseBot):
         input_mode: Literal["append", "replace"] = "append",
         stream_msg_id: str | None = None,
         reset: bool | None = None,
+        suggest_prompt: list[SuggestPrompt] | None = None,
         event_id: str | None = None,
         msg_id: str | None = None,
         msg_seq: int | None = None,
@@ -3044,6 +3068,9 @@ class Bot(BaseBot):
         """流式发送单聊消息，每个分片使用相同的 stream_msg_id。"""
         if msg_id is not None and event_id is not None:
             raise ValueError("msg_id 与 event_id 必须二选一")
+        suggest_json = _dump_suggest_prompt(suggest_prompt)
+        if suggest_json is not None and input_state != 20:
+            raise ValueError("suggest_prompt 只能在状态为 20 的消息中携带")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath(
@@ -3056,6 +3083,7 @@ class Bot(BaseBot):
                     "index": index,
                     "content_type": content_type,
                     "content_raw": content_raw,
+                    "suggest_prompt": suggest_json,
                     "event_id": event_id,
                     "msg_id": msg_id,
                     "stream_msg_id": stream_msg_id,
