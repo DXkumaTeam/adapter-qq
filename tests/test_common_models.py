@@ -4,6 +4,9 @@ import pytest
 from nonebot.adapters.qq.models import (
     Action,
     Button,
+    ButtonInteraction,
+    ButtonInteractionContent,
+    ButtonInteractionData,
     InlineKeyboard,
     InlineKeyboardRow,
     Member,
@@ -108,12 +111,40 @@ def test_ark_kv_requires_value_or_obj():
 def test_button_label_and_modal_limits():
     with pytest.raises(ValueError, match="10"):
         RenderData(label="一" * 11, visited_label="v")
-    with pytest.raises(ValueError, match="10"):
-        RenderData(label="v", visited_label="一" * 11)
+    with pytest.raises(ValueError, match="style"):
+        RenderData(label="v", style=2)
+    assert RenderData(label="v", visited_label="一" * 11).visited_label == "一" * 11
+    for style in (0, 1, 3, 4):
+        assert RenderData(label="v", style=style).style == style
     with pytest.raises(ValueError, match="40"):
         Modal(content="一" * 41)
     with pytest.raises(ValueError, match="4"):
         Modal(confirm_text="一二三四五")
+
+
+def test_button_interaction_version_defaults_to_one():
+    resolved = ButtonInteractionContent()
+    data = ButtonInteractionData(resolved=resolved)
+    interaction = ButtonInteraction(
+        id="INTERACTION",
+        type=11,
+        timestamp="2026-08-05T12:51:27+08:00",
+        scene="c2c",
+        application_id="APP",
+        data=data,
+    )
+    assert interaction.version == 1
+
+    explicit = ButtonInteraction(
+        id="INTERACTION",
+        type=11,
+        version=2,
+        timestamp="2026-08-05T12:51:27+08:00",
+        scene="c2c",
+        application_id="APP",
+        data=data,
+    )
+    assert explicit.version == 2
 
 
 def test_button_requires_documented_fields():

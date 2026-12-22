@@ -235,11 +235,18 @@ class RenderData(BaseModel):
     visited_label: str | None = None
     style: int | None = None
 
-    @field_validator("label", "visited_label")
+    @field_validator("label")
     @classmethod
-    def check_label(cls, v: str | None):
-        if v is not None and len(v) > 10:
+    def check_label(cls, v: str):
+        if len(v) > 10:
             raise ValueError("按钮 label 最多 10 个字符")
+        return v
+
+    @field_validator("style")
+    @classmethod
+    def check_style(cls, v: int | None):
+        if v is not None and v not in (0, 1, 3, 4):
+            raise ValueError("按钮 style 必须为 0/1/3/4")
         return v
 
 
@@ -327,7 +334,7 @@ class ButtonInteractionData(BaseModel):
 class ButtonInteraction(BaseModel):
     id: str
     type: Literal[11, 12, 13, 14, 15, 16, 17, 18, 19]
-    version: int
+    version: int = 1
     timestamp: str
     scene: str
     chat_type: int | None = None
