@@ -202,7 +202,12 @@ class PostC2CFilesReturn(BaseModel):
 class UploadPartItem(BaseModel):
     index: int
     presigned_url: str
-    block_size: int | None = None
+    block_size: str | None = None
+
+    @field_validator("block_size", mode="before")
+    @classmethod
+    def normalize_block_size(cls, v: Any):
+        return str(v) if isinstance(v, int) and not isinstance(v, bool) else v
 
 
 class UploadConfig(BaseModel):
@@ -244,9 +249,14 @@ class MediaImageListReturn(BaseModel):
 
 class PostC2CFilesPrepareReturn(BaseModel):
     upload_id: str
-    block_size: int
+    block_size: str
     parts: list[UploadPartItem]
     upload_config: UploadConfig
+
+    @field_validator("block_size", mode="before")
+    @classmethod
+    def normalize_block_size(cls, v: Any):
+        return str(v) if isinstance(v, int) and not isinstance(v, bool) else v
 
 
 class PostGroupFilesReturn(BaseModel):
@@ -259,9 +269,14 @@ class PostGroupFilesReturn(BaseModel):
 
 class PostGroupFilesPrepareReturn(BaseModel):
     upload_id: str
-    block_size: int
+    block_size: str
     parts: list[UploadPartItem]
     upload_config: UploadConfig
+
+    @field_validator("block_size", mode="before")
+    @classmethod
+    def normalize_block_size(cls, v: Any):
+        return str(v) if isinstance(v, int) and not isinstance(v, bool) else v
 
 
 class GroupMember(BaseModel):

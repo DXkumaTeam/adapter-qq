@@ -28,6 +28,7 @@ from nonebot.adapters.qq.models import (
     APIPermission,
     Button,
     Channel,
+    ChannelPermissions,
     GroupAction,
     InlineKeyboard,
     InlineKeyboardRow,
@@ -43,6 +44,7 @@ from nonebot.adapters.qq.models import (
     Panel,
     PanelItem,
     PanelRecord,
+    PostC2CFilesPrepareReturn,
     QQMessage,
     SetMemberMuteState,
     SubMenuItem,
@@ -189,6 +191,51 @@ def test_channel_parses_string_permissions():
     )
 
     assert channel.permissions == "0"
+
+
+def test_channel_permissions_parses_string_permissions():
+    permissions = type_validate_python(
+        ChannelPermissions,
+        {"channel_id": "CHANNEL", "role_id": "ROLE", "permissions": "5"},
+    )
+
+    assert permissions.permissions == "5"
+
+
+@pytest.mark.asyncio
+async def test_post_channels_group_position_must_be_at_least_two():
+    bot, adapter = create_bot(CHANNEL_RESPONSE)
+
+    with pytest.raises(ValueError, match=">= 2"):
+        await bot.post_channels(
+            guild_id="GUILD", name="group", type=4, sub_type=0, position=1
+        )
+
+    await bot.post_channels(
+        guild_id="GUILD", name="group", type=4, sub_type=0, position=2
+    )
+    assert adapter.requests[-1].json["position"] == 2
+
+
+def test_upload_prepare_parses_block_size_as_string():
+    prepare = type_validate_python(
+        PostC2CFilesPrepareReturn,
+        {
+            "upload_id": "UPLOAD",
+            "block_size": 10485760,
+            "parts": [
+                {
+                    "index": 0,
+                    "presigned_url": "https://upload/part",
+                    "block_size": "10485760",
+                }
+            ],
+            "upload_config": {"concurrency": 1, "retry_timeout": 300, "retry_delay": 1},
+        },
+    )
+
+    assert prepare.block_size == "10485760"
+    assert prepare.parts[0].block_size == "10485760"
 
 
 GUILD_MESSAGE_RESPONSE = {
@@ -1919,6 +1966,44 @@ async def test_post_guild_announces_returns_model():
 
     assert result.guild_id == "GUILD"
     assert adapter.requests[-1].url.path == "/guilds/GUILD/announces"
+
+
+@pytest.mark.asyncio
+async def test_channel_announces_deprecated_endpoints():
+    bot, adapter = create_bot(
+        {"guild_id": "GUILD", "channel_id": "CHANNEL", "message_id": "M"}
+    )
+
+    result = await bot.post_channel_announces(channel_id="CHANNEL", message_id="M")
+
+    assert result.message_id == "M"
+    assert adapter.requests[-1].url.path == "/channels/CHANNEL/announces"
+    assert adapter.requests[-1].json == {"message_id": "M"}
+
+    await bot.delete_channel_announces(channel_id="CHANNEL", message_id="M")
+
+    assert adapter.requests[-1].method == "DELETE"
+    assert adapter.requests[-1].url.path == "/channels/CHANNEL/announces/M"
+
+
+@pytest.mark.asyncio
+async def test_guild_role_and_audio_validations():
+    bot, adapter = create_bot()
+
+    with pytest.raises(ValueError, match="1-400"):
+        await bot.get_role_members(guild_id="GUILD", role_id="ROLE", limit=401)
+    with pytest.raises(ValueError, match="至少需要"):
+        await bot.post_guild_role(guild_id="GUILD")
+    with pytest.raises(ValueError, match="至少需要"):
+        await bot.patch_guild_role(guild_id="GUILD", role_id="ROLE")
+    with pytest.raises(ValueError, match="audio_url"):
+        await bot.audio_control(channel_id="CHANNEL", status=0)
+
+    await bot.audio_control(
+        channel_id="CHANNEL", status=0, audio_url="https://example.com/a.mp3"
+    )
+    assert adapter.requests[-1].url.path == "/channels/CHANNEL/audio"
+    assert adapter.requests[-1].json["audio_url"] == "https://example.com/a.mp3"
 
 
 def test_api_permission_auth_status_is_int():

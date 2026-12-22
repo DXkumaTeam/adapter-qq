@@ -196,7 +196,7 @@ class ChannelPermissions(BaseModel):
     channel_id: str
     user_id: str | None = None
     role_id: str | None = None
-    permissions: int
+    permissions: str
 
 
 # Message
