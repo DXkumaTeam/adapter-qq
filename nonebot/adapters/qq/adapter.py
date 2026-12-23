@@ -87,13 +87,11 @@ async def _limiter_sleep(delay: float) -> None:
     await asyncio.sleep(delay)
 
 
-@dataclass
+@dataclass(eq=False)
 class _SessionPermit:
     started_at: float
     cycle: int
-    token: int
-    released: bool = False
-    consumed: bool = False
+    state: Literal["pending", "released", "consumed"] = "pending"
 
 
 class _SessionStartLimiter:
@@ -114,9 +112,8 @@ class _SessionStartLimiter:
         self.max_concurrency = max(max_concurrency, 1)
         self.total = max(total, initial) if total is not None else initial
         self._lock = asyncio.Lock()
-        self._starts: list[tuple[float, int]] = []
-        self._pending: set[int] = set()
-        self._next_token = 0
+        self._starts: list[_SessionPermit] = []
+        self._pending: set[_SessionPermit] = set()
         self._cycle = 0
         self._wake = asyncio.Event()
         # 未提供 reset_after 视为没有重置计时；0 表示已到重置时间
@@ -124,7 +121,7 @@ class _SessionStartLimiter:
         if reset_after_ms is not None and self.total > 0:
             self._reset_at = time.monotonic() + max(reset_after_ms, 0) / 1000
 
-    def _notify(self) -> None:
+    def _wake_waiters(self) -> None:
         self._wake.set()
         self._wake = asyncio.Event()
 
@@ -146,6 +143,13 @@ class _SessionStartLimiter:
             return float("inf")
         return None
 
+    @staticmethod
+    async def _cancel_tasks(*tasks: asyncio.Task) -> None:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
     async def _sleep_or_wake(self, delay: float, wake: asyncio.Event) -> None:
         if delay == float("inf"):
             await wake.wait()
@@ -157,13 +161,9 @@ class _SessionStartLimiter:
                 {sleep_task, wake_task}, return_when=asyncio.FIRST_COMPLETED
             )
         except BaseException:
-            for task in (sleep_task, wake_task):
-                task.cancel()
-            await asyncio.gather(sleep_task, wake_task, return_exceptions=True)
+            await self._cancel_tasks(sleep_task, wake_task)
             raise
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
+        await self._cancel_tasks(*pending)
         for task in done:
             if not task.cancelled() and task.exception() is not None:
                 raise task.exception()  # type: ignore[misc]
@@ -177,19 +177,6 @@ class _SessionStartLimiter:
             return None
         return min(max(requested, 1), self.total)
 
-    async def wait_until_available(self) -> bool:
-        """等待 remaining 可用（含 reset_after 重置与 release 唤醒），
-        不消耗配额。"""
-        while True:
-            async with self._lock:
-                delay = self._available_delay(time.monotonic())
-                if delay is None:
-                    return False
-                if delay <= 0:
-                    return True
-                wake = self._wake
-            await self._sleep_or_wake(delay, wake)
-
     async def acquire(self) -> _SessionPermit | None:
         """获取一次新建 Session 许可；无可用配额且无法恢复时返回 None。"""
         while True:
@@ -200,23 +187,19 @@ class _SessionStartLimiter:
                     return None
                 if delay <= 0:
                     self._starts = [
-                        entry
-                        for entry in self._starts
-                        if now - entry[0] < SESSION_START_WINDOW_SECONDS
+                        permit
+                        for permit in self._starts
+                        if now - permit.started_at < SESSION_START_WINDOW_SECONDS
                     ]
                     if len(self._starts) < self.max_concurrency:
-                        token = self._next_token
-                        self._next_token += 1
-                        self._starts.append((now, token))
-                        self._pending.add(token)
+                        permit = _SessionPermit(started_at=now, cycle=self._cycle)
+                        self._starts.append(permit)
+                        self._pending.add(permit)
                         self.remaining -= 1
-                        return _SessionPermit(
-                            started_at=now,
-                            cycle=self._cycle,
-                            token=token,
-                        )
+                        return permit
                     delay = max(
-                        SESSION_START_WINDOW_SECONDS - (now - self._starts[0][0]),
+                        SESSION_START_WINDOW_SECONDS
+                        - (now - self._starts[0].started_at),
                         0.0,
                     )
                 wake = self._wake
@@ -224,29 +207,29 @@ class _SessionStartLimiter:
 
     def consume(self, permit: _SessionPermit) -> None:
         """Session 已创建（收到 READY），配额正式生效、不再回滚。"""
-        if permit.released or permit.consumed:
+        if permit.state != "pending":
             return
-        permit.consumed = True
-        self._pending.discard(permit.token)
-        self._notify()
+        permit.state = "consumed"
+        self._pending.discard(permit)
+        self._wake_waiters()
 
     async def release(self, permit: _SessionPermit) -> None:
         """Session 未创建时回滚配额与窗口占用；已消费或重复调用为空操作。"""
         async with self._lock:
-            if permit.released or permit.consumed:
+            if permit.state != "pending":
                 return
-            permit.released = True
-            self._pending.discard(permit.token)
+            permit.state = "released"
+            self._pending.discard(permit)
             self._refresh_remaining(time.monotonic())
             # 跨重置周期的旧许可只归还它所属周期的配额
             if permit.cycle == self._cycle and self.remaining < self.total:
                 self.remaining += 1
             try:
-                self._starts.remove((permit.started_at, permit.token))
+                self._starts.remove(permit)
             except ValueError:
                 # 槽位可能已被 5 秒窗口裁剪
                 pass
-            self._notify()
+            self._wake_waiters()
 
 
 class Adapter(BaseAdapter):
@@ -549,6 +532,7 @@ class Adapter(BaseAdapter):
         permit: _SessionPermit | None = None,
     ) -> Literal[True, False] | None:
         """鉴权连接"""
+        owns_permit = False
         try:
             if not state.ready:
                 token = await bot._get_authorization_header()
@@ -569,6 +553,7 @@ class Adapter(BaseAdapter):
                 )
                 if limiter is not None and permit is None:
                     permit = await limiter.acquire()
+                    owns_permit = True
                     if permit is None:
                         return False
             else:
@@ -652,7 +637,7 @@ class Adapter(BaseAdapter):
 
             return True
         finally:
-            if permit is not None and limiter is not None:
+            if owns_permit and permit is not None and limiter is not None:
                 await limiter.release(permit)
 
     async def _send_heartbeat(self, ws: WebSocket, state: _ConnectionState) -> None:
