@@ -386,7 +386,6 @@ def _validate_file_upload(
     if file_data is None and url is None:
         raise ValueError("必须提供 url、file_data 或 upload_id 之一")
     if file_data is not None:
-        # 二进制直传以 file_data + file_name 为准，url 仅校验 http/https
         if not file_name:
             raise ValueError("二进制上传时 file_name 必填")
         if _file_data_size(file_data) > FILE_UPLOAD_DIRECT_LIMIT:
@@ -394,20 +393,15 @@ def _validate_file_upload(
                 f"二进制直传 file_data 不能超过 {FILE_UPLOAD_DIRECT_LIMIT} 字节，"
                 "超过请使用 URL 或分片上传"
             )
-        _validate_file_extension(
-            file_type,
-            file_name=file_name,
-            is_group=is_group,
-            require_extension=True,
-        )
-    else:
-        # URL 上传：校验 URL 路径后缀；可选的 file_name 若带后缀也应受支持
-        _validate_file_extension(
-            file_type,
-            file_name=file_name,
-            url=url,
-            is_group=is_group,
-        )
+    # 二进制直传以 file_data + file_name 为准，url 仅校验 http/https；
+    # URL 上传校验 URL 路径后缀，可选的 file_name 若带后缀也应受支持
+    _validate_file_extension(
+        file_type,
+        file_name=file_name,
+        url=None if file_data is not None else url,
+        is_group=is_group,
+        require_extension=file_data is not None,
+    )
 
 
 def _validate_int_range(value: Any, *, name: str, minimum: int, maximum: int) -> None:

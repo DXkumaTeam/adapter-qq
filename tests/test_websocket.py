@@ -225,6 +225,44 @@ async def _run_forward_ws(
     )
 
 
+def _ready_ws_responses() -> list:
+    return [
+        json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}}),
+        READY_PAYLOAD,
+        WebSocketClosed(4915),
+    ]
+
+
+async def _run_bot_websocket(
+    monkeypatch,
+    ws_factory,
+    *,
+    gateway_info: SimpleNamespace | None = None,
+    shard: list[int] | None = None,
+) -> tuple[Adapter, list[asyncio.Task]]:
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    adapter = _make_adapter(ws_factory)
+    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
+        qq_custom_gateway_url=None
+    )
+    monkeypatch.setattr(
+        Bot,
+        "shard_url_get",
+        AsyncMock(return_value=gateway_info or _gateway_info()),
+    )
+    monkeypatch.setattr(
+        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
+    )
+    bot_config: dict[str, object] = {"id": "BOT", "secret": "SECRET"}
+    if shard is not None:
+        bot_config["shard"] = shard
+    bot_info = type_validate_python(BotInfo, bot_config)
+    await adapter.run_bot_websocket(bot_info)
+    tasks = list(adapter.tasks)
+    await asyncio.wait_for(asyncio.gather(*tasks), timeout=1)
+    return adapter, tasks
+
+
 @pytest.mark.asyncio
 async def test_sharded_connection_identifies_even_if_bot_ready():
     adapter = _make_adapter(lambda: None)
@@ -508,19 +546,13 @@ async def test_run_bot_websocket_stops_when_session_start_limit_exhausted(
     monkeypatch, remaining
 ):
     ws_calls: list[None] = []
-    adapter = _make_adapter(lambda: ws_calls.append(None))
-    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
-        qq_custom_gateway_url=None
+    adapter, tasks = await _run_bot_websocket(
+        monkeypatch,
+        lambda: ws_calls.append(None),
+        gateway_info=_gateway_info(remaining=remaining),
     )
-    monkeypatch.setattr(
-        Bot,
-        "shard_url_get",
-        AsyncMock(return_value=_gateway_info(remaining=remaining)),
-    )
-    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
 
-    await adapter.run_bot_websocket(bot_info)
-
+    assert not tasks
     assert not adapter.tasks
     assert not ws_calls
 
@@ -649,16 +681,19 @@ async def test_session_start_limiter_release_keeps_other_window_slot(fake_clock)
 
 
 @pytest.mark.asyncio
-async def test_session_start_limiter_release_removes_exact_window_slot():
+async def test_session_start_limiter_release_removes_exact_window_slot(fake_clock):
     limiter = _SessionStartLimiter(remaining=10, max_concurrency=2)
 
     permit_a = await limiter.acquire()
+    fake_clock.now = 1.0
     permit_b = await limiter.acquire()
     assert permit_a
     assert permit_b
+    # t=4 时 a 若仍在窗口内会满槽并需睡到 t=5；释放 a 后应可立即获取
+    fake_clock.now = 4.0
     await limiter.release(permit_a)
-    # 同窗口内仍占用一个槽位，只剩一个空位
     assert await limiter.acquire()
+    assert fake_clock.sleeps == []
     assert limiter.remaining == 8
     # 已释放的许可重复 release 不再多退配额
     await limiter.release(permit_a)
@@ -684,6 +719,21 @@ async def test_session_start_limiter_release_after_reset_only_refunds_old_cycle(
     assert limiter.remaining == 1
     await limiter.release(new_permit)
     assert limiter.remaining == 2
+
+
+@pytest.mark.asyncio
+async def test_session_start_limiter_release_refreshes_after_reset(fake_clock):
+    limiter = _SessionStartLimiter(
+        remaining=1, max_concurrency=10, total=1, reset_after_ms=1000
+    )
+    old_permit = await limiter.acquire()
+    assert old_permit
+    fake_clock.now = 2.0
+
+    # release 自身应触发重置刷新，但旧周期许可不再归还新周期配额
+    await limiter.release(old_permit)
+
+    assert limiter.remaining == 1
 
 
 @pytest.mark.asyncio
@@ -730,19 +780,17 @@ async def test_session_start_limiter_acquire_waits_for_inflight_permit_release()
 
 
 @pytest.mark.asyncio
-async def test_wait_until_available_release_wakes_during_reset(blocking_sleep):
-    limiter = _SessionStartLimiter(
-        remaining=1, max_concurrency=1, total=1, reset_after_ms=5000
-    )
+async def test_session_start_limiter_consume_unblocks_pending_waiter():
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
     permit = await limiter.acquire()
-    sleep_started, _ = blocking_sleep
-    waiter = asyncio.create_task(limiter.wait_until_available())
-    await asyncio.wait_for(sleep_started.wait(), timeout=1)
+    assert permit
+    waiter = asyncio.create_task(limiter.acquire())
+    await asyncio.sleep(0)
+    assert not waiter.done()
 
-    await asyncio.wait_for(limiter.release(permit), timeout=0.1)
-    assert limiter.remaining == 1
-    # release 应唤醒等待重置的 waiter，而非等满 reset_after
-    assert await asyncio.wait_for(waiter, timeout=1)
+    limiter.consume(permit)
+
+    assert await asyncio.wait_for(waiter, timeout=1) is None
 
 
 @pytest.mark.asyncio
@@ -807,6 +855,7 @@ async def test_identify_receive_error_rolls_back_session_quota():
     [
         json.dumps({"op": 9}),
         WebSocketClosed(4006),
+        RuntimeError("receive failed"),
     ],
 )
 async def test_forward_ws_retries_identify_after_failure(monkeypatch, failure):
@@ -819,6 +868,28 @@ async def test_forward_ws_retries_identify_after_failure(monkeypatch, failure):
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
     limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+
+    await asyncio.wait_for(
+        adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter), timeout=1
+    )
+
+    assert not sockets
+    assert second_ws.sent[0]["op"] == 2
+    assert limiter.remaining == 0
+
+
+@pytest.mark.asyncio
+async def test_forward_ws_retries_identify_after_ready_parse_failure(monkeypatch):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    malformed_ready = json.dumps({"op": 0, "s": 1, "t": "READY", "d": {}})
+    first_ws = ScriptedWebSocket([hello, malformed_ready])
+    second_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
+    sockets = [first_ws, second_ws]
+    adapter = _make_adapter(lambda: sockets.pop(0))
+    bot = _make_bot(adapter)
+    state = _ConnectionState(shard=(0, 1), single_connection=True)
+    limiter = _SessionStartLimiter(remaining=2, max_concurrency=2)
 
     await asyncio.wait_for(
         adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter), timeout=1
@@ -855,6 +926,35 @@ async def test_forward_ws_other_shard_connects_after_failed_identify_releases(
     assert not sockets
     assert failing_ws.sent[0]["op"] == 2
     assert ready_ws.sent[0]["op"] == 2
+    assert limiter.remaining == 0
+
+
+@pytest.mark.asyncio
+async def test_forward_ws_waiter_woken_by_other_shard_release_during_reset(
+    blocking_sleep,
+):
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
+    adapter = _make_adapter(lambda: ws)
+    bot = _make_bot(adapter)
+    state = _ConnectionState(shard=(1, 2), single_connection=False)
+    limiter = _SessionStartLimiter(
+        remaining=1, max_concurrency=1, total=1, reset_after_ms=5000
+    )
+    held = await limiter.acquire()
+    assert held
+    sleep_started, _ = blocking_sleep
+    task = asyncio.create_task(
+        adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter)
+    )
+    await asyncio.wait_for(sleep_started.wait(), timeout=1)
+
+    # 另一分片释放配额应唤醒等待 reset_after 的连接，而非睡满重置
+    await limiter.release(held)
+    await asyncio.wait_for(task, timeout=1)
+
+    assert ws.sent[0]["op"] == 2
+    assert state.ready
     assert limiter.remaining == 0
 
 
@@ -978,31 +1078,16 @@ async def test_forward_ws_failed_hello_does_not_consume_remaining(monkeypatch):
 async def test_run_bot_websocket_waits_reset_after_when_remaining_zero(
     monkeypatch, fake_clock
 ):
-    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
-    ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
-    adapter = _make_adapter(lambda: ws)
-    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
-        qq_custom_gateway_url=None
-    )
-    monkeypatch.setattr(
-        Bot,
-        "shard_url_get",
-        AsyncMock(
-            return_value=_gateway_info(
-                remaining=0, shards=1, max_concurrency=1, total=1, reset_after=5000
-            )
+    ws = ScriptedWebSocket(_ready_ws_responses())
+    _, tasks = await _run_bot_websocket(
+        monkeypatch,
+        lambda: ws,
+        gateway_info=_gateway_info(
+            remaining=0, shards=1, max_concurrency=1, total=1, reset_after=5000
         ),
     )
-    monkeypatch.setattr(
-        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
-    )
-    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
 
-    await adapter.run_bot_websocket(bot_info)
-    assert len(adapter.tasks) == 1
-    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
-
+    assert len(tasks) == 1
     assert ws.sent[0]["op"] == 2
     assert fake_clock.sleeps == [5.0]
 
@@ -1011,66 +1096,32 @@ async def test_run_bot_websocket_waits_reset_after_when_remaining_zero(
 async def test_run_bot_websocket_manual_shard_waits_reset_after(
     monkeypatch, fake_clock
 ):
-    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
-    ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
-    adapter = _make_adapter(lambda: ws)
-    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
-        qq_custom_gateway_url=None
-    )
-    monkeypatch.setattr(
-        Bot,
-        "shard_url_get",
-        AsyncMock(
-            return_value=_gateway_info(
-                remaining=0, shards=2, max_concurrency=1, total=1, reset_after=5000
-            )
+    ws = ScriptedWebSocket(_ready_ws_responses())
+    _, tasks = await _run_bot_websocket(
+        monkeypatch,
+        lambda: ws,
+        gateway_info=_gateway_info(
+            remaining=0, shards=2, max_concurrency=1, total=1, reset_after=5000
         ),
-    )
-    monkeypatch.setattr(
-        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
-    )
-    bot_info = type_validate_python(
-        BotInfo, {"id": "BOT", "secret": "SECRET", "shard": [1, 2]}
+        shard=[1, 2],
     )
 
-    await adapter.run_bot_websocket(bot_info)
-    assert len(adapter.tasks) == 1
-    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
-
+    assert len(tasks) == 1
     assert ws.sent[0]["d"]["shard"] == [1, 2]
     assert fake_clock.sleeps == [5.0]
 
 
 @pytest.mark.asyncio
 async def test_run_bot_websocket_shards_share_reset_after_wait(monkeypatch, fake_clock):
-    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
-    all_sockets = [
-        ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
-        for _ in range(2)
-    ]
+    all_sockets = [ScriptedWebSocket(_ready_ws_responses()) for _ in range(2)]
     pending_sockets = list(all_sockets)
-    adapter = _make_adapter(lambda: pending_sockets.pop(0))
-    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
-        qq_custom_gateway_url=None
-    )
-    monkeypatch.setattr(
-        Bot,
-        "shard_url_get",
-        AsyncMock(
-            return_value=_gateway_info(
-                remaining=0, shards=2, max_concurrency=2, total=2, reset_after=5000
-            )
+    await _run_bot_websocket(
+        monkeypatch,
+        lambda: pending_sockets.pop(0),
+        gateway_info=_gateway_info(
+            remaining=0, shards=2, max_concurrency=2, total=2, reset_after=5000
         ),
     )
-    monkeypatch.setattr(
-        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
-    )
-    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
-
-    await adapter.run_bot_websocket(bot_info)
-    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
 
     assert not pending_sockets
     assert sorted(sock.sent[0]["d"]["shard"] for sock in all_sockets) == [
@@ -1085,62 +1136,67 @@ async def test_run_bot_websocket_shards_share_reset_after_wait(monkeypatch, fake
 async def test_run_bot_websocket_reset_after_zero_starts_immediately(
     monkeypatch, fake_clock
 ):
-    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
-    ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
-    adapter = _make_adapter(lambda: ws)
-    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
-        qq_custom_gateway_url=None
-    )
-    monkeypatch.setattr(
-        Bot,
-        "shard_url_get",
-        AsyncMock(
-            return_value=_gateway_info(
-                remaining=0, shards=1, max_concurrency=1, total=1, reset_after=0
-            )
+    ws = ScriptedWebSocket(_ready_ws_responses())
+    await _run_bot_websocket(
+        monkeypatch,
+        lambda: ws,
+        gateway_info=_gateway_info(
+            remaining=0, shards=1, max_concurrency=1, total=1, reset_after=0
         ),
     )
-    monkeypatch.setattr(
-        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
-    )
-    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
-
-    await adapter.run_bot_websocket(bot_info)
-    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
 
     assert ws.sent[0]["op"] == 2
     assert fake_clock.sleeps == []
 
 
 @pytest.mark.asyncio
+async def test_run_bot_websocket_multi_shard_reset_after_zero_starts_immediately(
+    monkeypatch, fake_clock
+):
+    all_sockets = [ScriptedWebSocket(_ready_ws_responses()) for _ in range(2)]
+    pending_sockets = list(all_sockets)
+    await _run_bot_websocket(
+        monkeypatch,
+        lambda: pending_sockets.pop(0),
+        gateway_info=_gateway_info(
+            remaining=0, shards=2, max_concurrency=2, total=2, reset_after=0
+        ),
+    )
+
+    assert not pending_sockets
+    assert sorted(sock.sent[0]["d"]["shard"] for sock in all_sockets) == [
+        [0, 2],
+        [1, 2],
+    ]
+    assert fake_clock.sleeps == []
+
+
+@pytest.mark.asyncio
+async def test_run_bot_websocket_stops_when_total_zero(monkeypatch):
+    ws_calls: list[None] = []
+    _, tasks = await _run_bot_websocket(
+        monkeypatch,
+        lambda: ws_calls.append(None),
+        gateway_info=_gateway_info(
+            remaining=0, shards=1, max_concurrency=1, total=0, reset_after=0
+        ),
+    )
+
+    assert not tasks
+    assert not ws_calls
+
+
+@pytest.mark.asyncio
 async def test_run_bot_websocket_caps_shards_and_throttles_sessions(
     monkeypatch, fake_clock
 ):
-    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
-    all_sockets = [
-        ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
-        for _ in range(3)
-    ]
+    all_sockets = [ScriptedWebSocket(_ready_ws_responses()) for _ in range(3)]
     pending_sockets = list(all_sockets)
-    adapter = _make_adapter(lambda: pending_sockets.pop(0))
-    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
-        qq_custom_gateway_url=None
+    await _run_bot_websocket(
+        monkeypatch,
+        lambda: pending_sockets.pop(0),
+        gateway_info=_gateway_info(remaining=3, shards=5, max_concurrency=2),
     )
-    monkeypatch.setattr(
-        Bot,
-        "shard_url_get",
-        AsyncMock(return_value=_gateway_info(remaining=3, shards=5, max_concurrency=2)),
-    )
-    monkeypatch.setattr(
-        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
-    )
-    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
-
-    await adapter.run_bot_websocket(bot_info)
-    tasks = list(adapter.tasks)
-    await asyncio.wait_for(asyncio.gather(*tasks), timeout=1)
 
     assert not pending_sockets
     assert [sock.sent[0]["d"]["shard"] for sock in all_sockets] == [
@@ -1154,23 +1210,12 @@ async def test_run_bot_websocket_caps_shards_and_throttles_sessions(
 
 @pytest.mark.asyncio
 async def test_run_bot_websocket_manual_shard_disconnects_on_fatal_close(monkeypatch):
-    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
-    ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
-    adapter = _make_adapter(lambda: ws)
-    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
-        qq_custom_gateway_url=None
+    ws = ScriptedWebSocket(_ready_ws_responses())
+    adapter, _ = await _run_bot_websocket(
+        monkeypatch,
+        lambda: ws,
+        shard=[1, 2],
     )
-    monkeypatch.setattr(Bot, "shard_url_get", AsyncMock(return_value=_gateway_info()))
-    monkeypatch.setattr(
-        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
-    )
-    bot_info = type_validate_python(
-        BotInfo, {"id": "BOT", "secret": "SECRET", "shard": [1, 2]}
-    )
-
-    await adapter.run_bot_websocket(bot_info)
-    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
 
     assert ws.sent[0]["d"]["shard"] == [1, 2]
     assert "BOT" not in adapter.bots
@@ -1178,29 +1223,17 @@ async def test_run_bot_websocket_manual_shard_disconnects_on_fatal_close(monkeyp
 
 @pytest.mark.asyncio
 async def test_run_bot_websocket_sharded_keeps_bot_connected(monkeypatch):
-    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
     hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
     first_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4006)])
     reconnect_ws = ScriptedWebSocket([hello, WebSocketClosed(4915)])
     other_shard_ws = ScriptedWebSocket([hello, WebSocketClosed(4915)])
     all_sockets = [first_ws, reconnect_ws, other_shard_ws]
     sockets = list(all_sockets)
-    adapter = _make_adapter(lambda: sockets.pop(0))
-    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
-        qq_custom_gateway_url=None
+    adapter, _ = await _run_bot_websocket(
+        monkeypatch,
+        lambda: sockets.pop(0),
+        gateway_info=_gateway_info(remaining=3, max_concurrency=3),
     )
-    monkeypatch.setattr(
-        Bot,
-        "shard_url_get",
-        AsyncMock(return_value=_gateway_info(remaining=3, max_concurrency=3)),
-    )
-    monkeypatch.setattr(
-        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
-    )
-    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
-
-    await adapter.run_bot_websocket(bot_info)
-    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
 
     # 两个分片各自 Identify；4006 后重置连接状态重新 Identify（非 Resume）
     assert [socket.sent[0]["op"] for socket in all_sockets] == [2, 2, 2]

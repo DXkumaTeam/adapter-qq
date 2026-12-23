@@ -1301,6 +1301,31 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
             url="https://example.com/download",
             file_name="image.gif",
         )
+    with pytest.raises(ValueError, match="不支持"):
+        await bot.post_group_files(
+            group_openid="GROUP",
+            file_type=1,
+            url="https://example.com/download",
+            file_name="image.gif",
+        )
+    # C2C 语音仅支持 silk；群语音支持 silk/mp3/wav
+    with pytest.raises(ValueError, match="不支持"):
+        await bot.post_c2c_files(
+            openid="USER", file_type=3, url="https://example.com/a.mp3"
+        )
+    with pytest.raises(ValueError, match="不支持"):
+        await bot.post_c2c_files(
+            openid="USER", file_type=3, url="https://example.com/a.wav"
+        )
+    await bot.post_c2c_files(
+        openid="USER", file_type=3, url="https://example.com/a.silk"
+    )
+    await bot.post_group_files(
+        group_openid="GROUP", file_type=3, url="https://example.com/a.mp3"
+    )
+    await bot.post_group_files(
+        group_openid="GROUP", file_type=3, url="https://example.com/a.wav"
+    )
     # URL 上传的 file_name 可省略；可选 file_name 无后缀时不额外拦截
     await bot.post_c2c_files(
         openid="USER",
