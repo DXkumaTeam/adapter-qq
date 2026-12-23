@@ -12,7 +12,7 @@ from nonebot.exception import WebSocketClosed
 import pytest
 
 from nonebot.adapters.qq import Adapter
-from nonebot.adapters.qq.adapter import _ConnectionState
+from nonebot.adapters.qq.adapter import _ConnectionState, _SessionStartLimiter
 from nonebot.adapters.qq.bot import Bot
 from nonebot.adapters.qq.config import BotInfo
 from nonebot.adapters.qq.event import ReadyEvent
@@ -388,11 +388,32 @@ async def test_loop_replies_to_server_heartbeat():
         shard=(0, 1),
         single_connection=True,
     )
-    ws = ScriptedWebSocket([json.dumps({"op": 1, "d": 42}), json.dumps({"op": 7})])
+    # 服务端心跳携带更新的 s，回复应使用最新序列号而非回显 d 或旧状态
+    ws = ScriptedWebSocket(
+        [json.dumps({"op": 1, "s": 43, "d": 99}), json.dumps({"op": 7})]
+    )
 
     await adapter._loop(bot, ws, state)  # type: ignore[arg-type]
 
-    assert ws.sent == [{"op": 1, "d": 42}]
+    assert ws.sent == [{"op": 1, "d": 43}]
+    assert state.sequence == 43
+
+
+@pytest.mark.asyncio
+async def test_data_to_payload_updates_sequence_for_non_dispatch():
+    adapter = _make_adapter(lambda: None)
+    bot = _make_bot(adapter)
+    state = _ConnectionState(
+        session_id="SESSION_1",
+        sequence=1,
+        shard=(0, 1),
+        single_connection=True,
+    )
+
+    payload = Adapter.data_to_payload(bot, json.dumps({"op": 11, "s": 9}), state)
+
+    assert payload.sequence == 9
+    assert state.sequence == 9
 
 
 @pytest.mark.asyncio
@@ -442,6 +463,69 @@ async def test_run_bot_websocket_stops_when_session_start_limit_exhausted(
 
     assert not adapter.tasks
     assert not ws_calls
+
+
+@pytest.mark.asyncio
+async def test_session_start_limiter_throttles_batches(monkeypatch):
+    sleeps: list[float] = []
+    sleep_started = asyncio.Event()
+    release_sleep = asyncio.Event()
+
+    async def blocking_sleep(delay):
+        sleeps.append(delay)
+        sleep_started.set()
+        await release_sleep.wait()
+
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.asyncio.sleep", blocking_sleep)
+    limiter = _SessionStartLimiter(remaining=10, max_concurrency=2)
+
+    assert await limiter.acquire(new_session=True)
+    assert await limiter.acquire(new_session=True)
+    third = asyncio.create_task(limiter.acquire(new_session=True))
+    await asyncio.wait_for(sleep_started.wait(), timeout=1)
+    assert not third.done()
+    release_sleep.set()
+    assert await asyncio.wait_for(third, timeout=1)
+    assert sleeps == [5.0]
+    assert limiter.remaining == 7
+
+
+@pytest.mark.asyncio
+async def test_session_start_limiter_enforces_remaining():
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=10)
+
+    assert await limiter.acquire(new_session=True)
+    assert not await limiter.acquire(new_session=True)
+    # Resume 不创建新 Session，不消耗 remaining
+    assert await limiter.acquire(new_session=False)
+    assert limiter.remaining == 0
+
+
+@pytest.mark.asyncio
+async def test_forward_ws_stops_when_remaining_exhausted_on_reconnect(monkeypatch):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4006)])
+    calls = 0
+    sockets = [ws]
+
+    def factory():
+        nonlocal calls
+        calls += 1
+        return sockets.pop(0)
+
+    adapter = _make_adapter(factory)
+    bot = _make_bot(adapter)
+    state = _ConnectionState(shard=(0, 1), single_connection=True)
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=10)
+
+    await asyncio.wait_for(
+        adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter), timeout=1
+    )
+
+    assert calls == 1
+    assert not state.ready
+    assert limiter.remaining == 0
 
 
 @pytest.mark.asyncio
@@ -533,7 +617,7 @@ async def test_run_bot_websocket_sharded_keeps_bot_connected(monkeypatch):
         qq_custom_gateway_url=None
     )
     monkeypatch.setattr(
-        Bot, "shard_url_get", AsyncMock(return_value=_gateway_info(remaining=2))
+        Bot, "shard_url_get", AsyncMock(return_value=_gateway_info(remaining=3))
     )
     monkeypatch.setattr(
         Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")

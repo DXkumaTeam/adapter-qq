@@ -80,6 +80,31 @@ class _ConnectionState:
         self.sequence = None
 
 
+class _SessionStartLimiter:
+    """限制 WebSocket Session 创建：每 5 秒最多 max_concurrency 个，
+    且不超过剩余会话数。"""
+
+    def __init__(self, remaining: int, max_concurrency: int):
+        self.remaining = max(remaining, 0)
+        self.max_concurrency = max(max_concurrency, 1)
+        self._lock = asyncio.Lock()
+        self._window_count = 0
+
+    async def acquire(self, *, new_session: bool) -> bool:
+        """获取一次建连许可；new_session 时消耗一次 remaining。"""
+        async with self._lock:
+            while True:
+                if new_session and self.remaining <= 0:
+                    return False
+                if self._window_count < self.max_concurrency:
+                    if new_session:
+                        self.remaining -= 1
+                    self._window_count += 1
+                    return True
+                self._window_count = 0
+                await asyncio.sleep(SESSION_START_WINDOW_SECONDS)
+
+
 class Adapter(BaseAdapter):
     @override
     def __init__(self, driver: Driver, **kwargs: Any):
@@ -196,10 +221,17 @@ class Adapter(BaseAdapter):
             )
             return
 
+        limiter = _SessionStartLimiter(
+            remaining=gateway_info.session_start_limit.remaining,
+            max_concurrency=gateway_info.session_start_limit.max_concurrency,
+        )
+
         # start connection in single shard mode
         if bot_info.shard is not None:
             state = _ConnectionState(shard=bot_info.shard, single_connection=True)
-            task = asyncio.create_task(self._forward_ws(bot, ws_url, state))
+            task = asyncio.create_task(
+                self._forward_ws(bot, ws_url, state, limiter=limiter)
+            )
             task.add_done_callback(self.tasks.discard)
             self.tasks.add(task)
             return
@@ -207,17 +239,14 @@ class Adapter(BaseAdapter):
         # start connection in sharding mode
         # 每个机器人创建的连接数不能超过 remaining，每 5 秒最多启动
         # max_concurrency 个 Session
-        shards = min(
-            gateway_info.shards or 1, gateway_info.session_start_limit.remaining
-        )
-        max_concurrency = max(gateway_info.session_start_limit.max_concurrency, 1)
+        shards = min(gateway_info.shards or 1, limiter.remaining)
         for i in range(shards):
             state = _ConnectionState(shard=(i, shards), single_connection=shards == 1)
-            task = asyncio.create_task(self._forward_ws(bot, ws_url, state))
+            task = asyncio.create_task(
+                self._forward_ws(bot, ws_url, state, limiter=limiter)
+            )
             task.add_done_callback(self.tasks.discard)
             self.tasks.add(task)
-            if (i + 1) % max_concurrency == 0 and i + 1 < shards:
-                await asyncio.sleep(SESSION_START_WINDOW_SECONDS)
 
     @staticmethod
     def _reset_connection(bot: Bot, state: _ConnectionState) -> None:
@@ -230,6 +259,7 @@ class Adapter(BaseAdapter):
         bot: Bot,
         ws_url: URL,
         state: _ConnectionState,
+        limiter: _SessionStartLimiter | None = None,
     ) -> None:
         # ws setup request
         request = Request(
@@ -240,6 +270,15 @@ class Adapter(BaseAdapter):
         heartbeat_task: "asyncio.Task | None" = None
 
         while True:
+            if limiter is not None and not await limiter.acquire(
+                new_session=not state.ready
+            ):
+                log(
+                    "ERROR",
+                    "<r><bg #f8bbd0>Failed to reconnect to QQ because of "
+                    "session start limit.</bg #f8bbd0></r>",
+                )
+                return
             try:
                 async with self.websocket(request) as ws:
                     log(
@@ -440,6 +479,13 @@ class Adapter(BaseAdapter):
 
         return True
 
+    async def _send_heartbeat(self, ws: WebSocket, state: _ConnectionState) -> None:
+        payload = type_validate_python(Heartbeat, {"data": state.sequence})
+        try:
+            await ws.send(self.payload_to_json(payload))
+        except Exception as e:
+            log("WARNING", "Error while sending heartbeat, Ignored!", e)
+
     async def _heartbeat(
         self,
         ws: WebSocket,
@@ -450,11 +496,7 @@ class Adapter(BaseAdapter):
         while True:
             if state.ready:
                 log("TRACE", f"Heartbeat {state.sequence}")
-                payload = type_validate_python(Heartbeat, {"data": state.sequence})
-                try:
-                    await ws.send(self.payload_to_json(payload))
-                except Exception as e:
-                    log("WARNING", "Error while sending heartbeat, Ignored!", e)
+                await self._send_heartbeat(ws, state)
             await asyncio.sleep(heartbeat_interval / 1000)
 
     async def _loop(
@@ -474,11 +516,7 @@ class Adapter(BaseAdapter):
                 self.dispatch_event(bot, payload)
             elif isinstance(payload, Heartbeat):
                 log("TRACE", "Received heartbeat from server")
-                heartbeat = type_validate_python(Heartbeat, {"data": state.sequence})
-                try:
-                    await ws.send(self.payload_to_json(heartbeat))
-                except Exception as e:
-                    log("WARNING", "Error while replying heartbeat, Ignored!", e)
+                await self._send_heartbeat(ws, state)
             elif isinstance(payload, HeartbeatAck):
                 log("TRACE", "Heartbeat ACK")
                 continue
@@ -656,10 +694,10 @@ class Adapter(BaseAdapter):
         state: _ConnectionState | None = None,
     ) -> Payload:
         payload = type_validate_json(PayloadType, data)
+        if state is not None and payload.sequence is not None:
+            state.sequence = payload.sequence
         if isinstance(payload, Dispatch):
             bot.on_dispatch(payload)
-            if state is not None and payload.sequence is not None:
-                state.sequence = payload.sequence
         return payload
 
     @staticmethod

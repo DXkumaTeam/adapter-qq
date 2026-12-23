@@ -45,6 +45,7 @@ from nonebot.adapters.qq.models import (
     PanelItem,
     PanelRecord,
     PostC2CFilesPrepareReturn,
+    PostGroupFilesPrepareReturn,
     QQMessage,
     RichObject,
     RichText,
@@ -169,6 +170,19 @@ async def test_patch_channel_uses_speak_permission_field():
 
 
 @pytest.mark.asyncio
+async def test_patch_channel_keeps_type_sub_type_compat():
+    bot, adapter = create_bot(CHANNEL_RESPONSE)
+
+    await bot.patch_channel(channel_id="CHANNEL", name="renamed", type=0, sub_type=0)
+
+    assert adapter.requests[-1].json == {
+        "name": "renamed",
+        "type": 0,
+        "sub_type": 0,
+    }
+
+
+@pytest.mark.asyncio
 async def test_post_channels_position_is_optional():
     bot, adapter = create_bot(CHANNEL_RESPONSE)
 
@@ -239,6 +253,24 @@ def test_upload_prepare_parses_block_size_as_string():
 
     assert prepare.block_size == "10485760"
     assert prepare.parts[0].block_size == "10485760"
+
+    group_prepare = type_validate_python(
+        PostGroupFilesPrepareReturn,
+        {
+            "upload_id": "UPLOAD",
+            "block_size": 10485760,
+            "parts": [
+                {
+                    "index": 0,
+                    "presigned_url": "https://upload/part",
+                    "block_size": 10485760,
+                }
+            ],
+            "upload_config": {"concurrency": 1, "retry_timeout": 300, "retry_delay": 1},
+        },
+    )
+    assert group_prepare.block_size == "10485760"
+    assert group_prepare.parts[0].block_size == "10485760"
 
 
 GUILD_MESSAGE_RESPONSE = {
@@ -1098,6 +1130,28 @@ async def test_default_file_name_matches_file_type(segment, expected_name):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("data", "expected_name"),
+    [
+        (b"ID3\x04\x00\x00\x00\x00", "audio.mp3"),
+        (b"RIFF\x00\x00\x00\x00WAVEfmt ", "audio.wav"),
+        (b"\x02#!SILK_V3", "audio.silk"),
+    ],
+)
+async def test_group_default_audio_file_name_matches_format(data, expected_name):
+    bot, adapter = create_bot({"file_info": "INFO"})
+
+    await bot.send_to_group(
+        group_openid="GROUP", message=MessageSegment.file_audio(data)
+    )
+
+    request = next(
+        request for request in adapter.requests if request.url.path.endswith("/files")
+    )
+    assert request.json["file_name"] == expected_name
+
+
+@pytest.mark.asyncio
 async def test_file_upload_endpoints_validate_direct_upload_fields():
     bot, adapter = create_bot({"file_info": "INFO"})
 
@@ -1112,9 +1166,36 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
             file_data=b"x" * (5 * 1000 * 1000 + 1),
             file_name="big.png",
         )
+    with pytest.raises(ValueError, match="5000000"):
+        await bot.post_c2c_files(
+            openid="USER",
+            file_type=1,
+            file_data="x" * (5 * 1000 * 1000 + 1),
+            file_name="big.png",
+        )
     with pytest.raises(ValueError, match="http"):
         await bot.post_c2c_files(
             openid="USER", file_type=1, url="ftp://example.com/a.png"
+        )
+    with pytest.raises(ValueError, match="http"):
+        await bot.post_c2c_files(
+            openid="USER",
+            file_type=1,
+            file_data=b"data",
+            file_name="a.png",
+            url="ftp://example.com/a.png",
+        )
+    with pytest.raises(ValueError, match="file_type"):
+        await bot.post_c2c_files(
+            openid="USER", file_type=5, url="https://example.com/a.png"
+        )
+    with pytest.raises(ValueError, match="不支持"):
+        await bot.post_c2c_files(
+            openid="USER", file_type=1, file_data=b"data", file_name="a.gif"
+        )
+    with pytest.raises(ValueError, match="不支持"):
+        await bot.post_c2c_files(
+            openid="USER", file_type=3, file_data=b"data", file_name="a.mp3"
         )
     with pytest.raises(ValueError, match="必须提供"):
         await bot.post_c2c_files(openid="USER", file_type=1)
@@ -1131,6 +1212,16 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
         group_openid="GROUP", file_type=1, url="https://example.com/a.png"
     )
     assert adapter.requests[-1].json["url"] == "https://example.com/a.png"
+    # file_type 文档标记为非必填，URL 上传可省略
+    await bot.post_c2c_files(openid="USER", url="https://example.com/a.png")
+    assert "file_type" not in adapter.requests[-1].json
+    await bot.post_group_files(
+        group_openid="GROUP",
+        file_type=3,
+        file_data=b"ID3data",
+        file_name="a.mp3",
+    )
+    assert adapter.requests[-1].json["file_name"] == "a.mp3"
 
 
 @pytest.mark.asyncio
@@ -1351,6 +1442,24 @@ def test_action_failed_trace_id_falls_back_to_body():
     assert ActionFailed(header_response).trace_id == "HEADER"
 
     assert ActionFailed(Response(400, content="not json")).trace_id is None
+
+    non_object = ActionFailed(Response(400, content="[1, 2]"))
+    assert non_object.body is None
+    assert non_object.trace_id is None
+    assert "ActionFailed" in repr(non_object)
+
+
+def test_handle_response_logs_body_trace_id(monkeypatch):
+    logs: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        "nonebot.adapters.qq.bot.log",
+        lambda level, message=None, *args: logs.append((level, message)),
+    )
+    bot, _ = create_bot()
+    body = {"trace_id": "BODY", "id": "x"}
+
+    assert bot._handle_response(Response(200, content=json.dumps(body))) == body
+    assert any(level == "TRACE" and "BODY" in str(message) for level, message in logs)
 
 
 @pytest.mark.asyncio
@@ -1993,6 +2102,12 @@ async def test_channel_announces_deprecated_endpoints():
 async def test_guild_role_and_audio_validations():
     bot, adapter = create_bot()
 
+    with pytest.raises(ValueError, match="1-400"):
+        await bot.get_members(guild_id="GUILD", limit=1.5)
+    with pytest.raises(ValueError, match="1-400"):
+        await bot.get_members(guild_id="GUILD", limit=401)
+    with pytest.raises(ValueError, match="1-400"):
+        await bot.get_role_members(guild_id="GUILD", role_id="ROLE", limit=1.5)
     with pytest.raises(ValueError, match="1-400"):
         await bot.get_role_members(guild_id="GUILD", role_id="ROLE", limit=401)
     with pytest.raises(ValueError, match="至少需要"):

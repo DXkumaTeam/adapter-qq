@@ -21,6 +21,9 @@ class Opcode(IntEnum):
 
 
 class Payload(BaseModel):
+    # 下行 payload 均可能携带 s，用于同步心跳序列号；上行时不序列化该字段
+    sequence: int | None = Field(default=None, exclude=True)
+
     if PYDANTIC_V2:
         model_config: ConfigDict = ConfigDict(
             extra="allow",
