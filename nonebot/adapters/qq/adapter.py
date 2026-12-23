@@ -57,6 +57,8 @@ WS_RESUMABLE_CLOSE_CODES = frozenset({4008, 4009})
 WS_FATAL_CLOSE_CODES = frozenset({4914, 4915})
 # 文档：max_concurrency 为每 5s 可创建的 Session 数
 SESSION_START_WINDOW_SECONDS = 5.0
+# 文档：total 为每 24 小时可创建 Session 数，重置后按该周期滚动
+SESSION_START_RESET_INTERVAL_SECONDS = 24 * 60 * 60
 
 
 def _is_qq_error_close_code(code: int | None) -> bool:
@@ -83,20 +85,66 @@ class _ConnectionState:
 
 class _SessionStartLimiter:
     """限制新建 WebSocket Session：5 秒滑动窗口内最多 max_concurrency 个，
-    且不超过 remaining。仅 Identify 新建 Session 时消耗配额。"""
+    且不超过 remaining；remaining 耗尽后按 reset_after 等待重置。
+    仅 Identify 新建 Session 时消耗配额。"""
 
-    def __init__(self, remaining: int, max_concurrency: int):
-        self.remaining = max(remaining, 0)
+    def __init__(
+        self,
+        remaining: int,
+        max_concurrency: int,
+        *,
+        total: int | None = None,
+        reset_after_ms: int = 0,
+    ):
+        initial = max(remaining, 0)
+        self.remaining = initial
         self.max_concurrency = max(max_concurrency, 1)
+        self.total = max(total, initial) if total is not None else initial
+        self._reset_interval = max(reset_after_ms, 0) / 1000
         self._lock = asyncio.Lock()
         self._starts: list[float] = []
+        self._reset_at: float | None = (
+            time.monotonic() + self._reset_interval
+            if self._reset_interval > 0
+            else None
+        )
 
-    async def acquire(self) -> bool:
-        """获取一次新建 Session 许可；remaining 不足时返回 False。"""
+    def _refresh_remaining(self, now: float) -> None:
+        if self._reset_at is not None and now >= self._reset_at:
+            self.remaining = self.total
+            self._reset_at = (
+                now + SESSION_START_RESET_INTERVAL_SECONDS
+                if self._reset_interval > 0
+                else None
+            )
+
+    async def wait_until_available(self) -> bool:
+        """等待 remaining 可用（含 reset_after 重置），不消耗配额。"""
         async with self._lock:
             while True:
-                if self.remaining <= 0:
+                now = time.monotonic()
+                self._refresh_remaining(now)
+                if self.remaining > 0:
+                    return True
+                if self._reset_at is None or self.total <= 0:
                     return False
+                delay = self._reset_at - now
+                if delay > 0:
+                    await asyncio.sleep(delay)
+
+    async def acquire(self) -> bool:
+        """获取一次新建 Session 许可；无可用配额且无法重置时返回 False。"""
+        async with self._lock:
+            while True:
+                now = time.monotonic()
+                self._refresh_remaining(now)
+                if self.remaining <= 0:
+                    if self._reset_at is None or self.total <= 0:
+                        return False
+                    delay = self._reset_at - now
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                        continue
                 now = time.monotonic()
                 self._starts = [
                     start
@@ -109,6 +157,13 @@ class _SessionStartLimiter:
                     return True
                 delay = SESSION_START_WINDOW_SECONDS - (now - self._starts[0])
                 await asyncio.sleep(max(delay, 0))
+
+    async def release(self) -> None:
+        """Session 创建失败时回滚一次配额与窗口占用。"""
+        async with self._lock:
+            self.remaining = min(self.remaining + 1, self.total)
+            if self._starts:
+                self._starts.pop()
 
 
 class Adapter(BaseAdapter):
@@ -227,9 +282,12 @@ class Adapter(BaseAdapter):
             )
             return
 
+        limit = gateway_info.session_start_limit
         limiter = _SessionStartLimiter(
-            remaining=gateway_info.session_start_limit.remaining,
-            max_concurrency=gateway_info.session_start_limit.max_concurrency,
+            remaining=limit.remaining,
+            max_concurrency=limit.max_concurrency,
+            total=limit.total,
+            reset_after_ms=limit.reset_after,
         )
 
         # start connection in single shard mode
@@ -255,6 +313,14 @@ class Adapter(BaseAdapter):
             self.tasks.add(task)
 
     @staticmethod
+    def _log_session_limit_exhausted() -> None:
+        log(
+            "ERROR",
+            "<r><bg #f8bbd0>Failed to establish connection to QQ "
+            "because of session start limit.</bg #f8bbd0></r>",
+        )
+
+    @staticmethod
     def _reset_connection(bot: Bot, state: _ConnectionState) -> None:
         state.reset()
         if state.single_connection:
@@ -278,12 +344,12 @@ class Adapter(BaseAdapter):
         while True:
             # Resume 不新建 Session，不占用 remaining；新建 Session 在发送
             # Identify 前由 limiter.acquire() 校验并扣减
-            if not state.ready and limiter is not None and limiter.remaining <= 0:
-                log(
-                    "ERROR",
-                    "<r><bg #f8bbd0>Failed to reconnect to QQ because of "
-                    "session start limit.</bg #f8bbd0></r>",
-                )
+            if (
+                not state.ready
+                and limiter is not None
+                and not await limiter.wait_until_available()
+            ):
+                self._log_session_limit_exhausted()
                 return
             try:
                 async with self.websocket(request) as ws:
@@ -307,6 +373,7 @@ class Adapter(BaseAdapter):
                             bot, ws, state, limiter=limiter
                         )
                         if result is False:
+                            self._log_session_limit_exhausted()
                             return
                         if not result:
                             await asyncio.sleep(RECONNECT_INTERVAL)
@@ -402,19 +469,14 @@ class Adapter(BaseAdapter):
         limiter: _SessionStartLimiter | None = None,
     ) -> Literal[True, False] | None:
         """鉴权连接"""
+        acquired = False
         if not state.ready:
-            if limiter is not None and not await limiter.acquire():
-                log(
-                    "ERROR",
-                    "<r><bg #f8bbd0>Failed to create session because of "
-                    "session start limit.</bg #f8bbd0></r>",
-                )
-                return False
+            token = await bot._get_authorization_header()
             payload = type_validate_python(
                 Identify,
                 {
                     "data": {
-                        "token": await bot._get_authorization_header(),
+                        "token": token,
                         "intents": bot.bot_info.intent.to_int(),
                         "shard": state.shard,
                         "properties": {
@@ -425,6 +487,10 @@ class Adapter(BaseAdapter):
                     }
                 },
             )
+            if limiter is not None:
+                if not await limiter.acquire():
+                    return False
+                acquired = True
         else:
             payload = type_validate_python(
                 Resume,
@@ -447,35 +513,49 @@ class Adapter(BaseAdapter):
                 + " event</bg #f8bbd0></r>",
                 e,
             )
+            if acquired and limiter is not None:
+                await limiter.release()
             return
 
         ready_event = None
         if isinstance(payload, Identify):
             # https://bot.q.qq.com/wiki/develop/api/gateway/reference.html#_2-%E9%89%B4%E6%9D%83%E8%BF%9E%E6%8E%A5
             # 鉴权成功之后，后台会下发一个 Ready Event
-            payload = await self.receive_payload(bot, ws, state)
-            if isinstance(payload, InvalidSession):
-                log(
-                    "WARNING",
-                    "Received invalid session event from server. Try to reconnect...",
-                )
-                return
-            elif not isinstance(payload, Dispatch):
-                log(
-                    "ERROR",
-                    "Received unexpected payload while authenticating: "
-                    f"{escape_tag(repr(payload))}",
-                )
-                return
+            try:
+                payload = await self.receive_payload(bot, ws, state)
+                if isinstance(payload, InvalidSession):
+                    log(
+                        "WARNING",
+                        "Received invalid session event from server. "
+                        "Try to reconnect...",
+                    )
+                    if acquired and limiter is not None:
+                        await limiter.release()
+                    return
+                elif not isinstance(payload, Dispatch):
+                    log(
+                        "ERROR",
+                        "Received unexpected payload while authenticating: "
+                        f"{escape_tag(repr(payload))}",
+                    )
+                    if acquired and limiter is not None:
+                        await limiter.release()
+                    return
 
-            ready_event = self.payload_to_event(payload)
-            if not isinstance(ready_event, ReadyEvent):
-                log(
-                    "ERROR",
-                    "Received unexpected event while authenticating: "
-                    f"{escape_tag(repr(ready_event))}",
-                )
-                return
+                ready_event = self.payload_to_event(payload)
+                if not isinstance(ready_event, ReadyEvent):
+                    log(
+                        "ERROR",
+                        "Received unexpected event while authenticating: "
+                        f"{escape_tag(repr(ready_event))}",
+                    )
+                    if acquired and limiter is not None:
+                        await limiter.release()
+                    return
+            except Exception:
+                if acquired and limiter is not None:
+                    await limiter.release()
+                raise
 
             bot.on_ready(ready_event)
             state.session_id = ready_event.session_id

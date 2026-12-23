@@ -1,4 +1,4 @@
-from base64 import b64encode
+from base64 import b64encode, encodebytes
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -21,6 +21,7 @@ from nonebot.adapters.qq.event import (
 )
 from nonebot.adapters.qq.exception import (
     ActionFailed,
+    AuditException,
     MessageSegmentConflict,
     NetworkError,
 )
@@ -1237,10 +1238,41 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
     assert adapter.requests[-1].json["upload_id"] == "UPLOAD"
     await bot.post_group_files(group_openid="GROUP", url="https://example.com/a.png")
     assert "file_type" not in adapter.requests[-1].json
+    await bot.post_group_files(
+        group_openid="GROUP",
+        file_type=1,
+        upload_id="UPLOAD",
+        file_name="a.png",
+        url="",
+    )
+    assert adapter.requests[-1].json["upload_id"] == "UPLOAD"
     await bot.post_c2c_files(
         openid="USER", file_type=4, url="https://example.com/a.anything"
     )
     assert adapter.requests[-1].json["file_type"] == 4
+    with pytest.raises(ValueError, match="不支持"):
+        await bot.post_c2c_files(
+            openid="USER", file_type=1, url="https://example.com/a.gif"
+        )
+    with pytest.raises(ValueError, match="不支持"):
+        await bot.post_c2c_files(
+            openid="USER",
+            file_type=1,
+            url="https://example.com/a.gif",
+            file_name="image",
+        )
+    # URL 上传的 file_name 可省略；可选 file_name 无后缀时不额外拦截
+    await bot.post_c2c_files(
+        openid="USER",
+        file_type=1,
+        url="https://example.com/download",
+        file_name="image",
+    )
+    assert adapter.requests[-1].json["file_name"] == "image"
+    await bot.post_c2c_files(
+        openid="USER", file_type=1, url="https://example.com/download"
+    )
+    assert adapter.requests[-1].json["url"] == "https://example.com/download"
     # str 按 base64 解码后的二进制大小校验，编码后长度超过 5M 仍应通过
     encoded = b64encode(b"x" * 4_000_000).decode()
     assert len(encoded) > 5_000_000
@@ -1248,17 +1280,64 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
         openid="USER", file_type=1, file_data=encoded, file_name="a.png"
     )
     assert adapter.requests[-1].json["file_data"] == encoded
+    encoded_lines = encodebytes(b"x" * 4_000_000).decode()
+    assert len(encoded_lines) > 5_000_000
+    assert "\n" in encoded_lines
+    await bot.post_c2c_files(
+        openid="USER", file_type=1, file_data=encoded_lines, file_name="a.png"
+    )
+    assert adapter.requests[-1].json["file_data"] == encoded_lines
+    with pytest.raises(ValueError, match="5000000"):
+        await bot.post_c2c_files(
+            openid="USER",
+            file_type=1,
+            file_data=b64encode(b"x" * 5_000_001).decode(),
+            file_name="a.png",
+        )
 
 
 @pytest.mark.asyncio
 async def test_upload_prepare_validates_file_type_and_extension():
-    bot, _ = create_bot()
+    bot, adapter = create_bot(
+        {
+            "upload_id": "UPLOAD",
+            "block_size": "1024",
+            "parts": [
+                {
+                    "index": 0,
+                    "presigned_url": "https://upload/part",
+                    "block_size": "1024",
+                }
+            ],
+            "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
+        }
+    )
 
     with pytest.raises(ValueError, match="file_type"):
         await bot.post_c2c_upload_prepare(
             openid="USER",
             file_type=5,
             file_name="a.png",
+            file_size=1,
+            md5="m",
+            sha1="s",
+            md5_10m="m",
+        )
+    with pytest.raises(ValueError, match="file_type"):
+        await bot.post_c2c_upload_prepare(
+            openid="USER",
+            file_type=None,  # type: ignore[arg-type]
+            file_name="a.png",
+            file_size=1,
+            md5="m",
+            sha1="s",
+            md5_10m="m",
+        )
+    with pytest.raises(ValueError, match="file_name"):
+        await bot.post_c2c_upload_prepare(
+            openid="USER",
+            file_type=1,
+            file_name="",
             file_size=1,
             md5="m",
             sha1="s",
@@ -1294,6 +1373,37 @@ async def test_upload_prepare_validates_file_type_and_extension():
             sha1="s",
             md5_10m="m",
         )
+
+    await bot.post_c2c_upload_prepare(
+        openid="USER",
+        file_type=3,
+        file_name="a.silk",
+        file_size=1,
+        md5="m",
+        sha1="s",
+        md5_10m="m",
+    )
+    assert adapter.requests[-1].json["file_name"] == "a.silk"
+    await bot.post_group_upload_prepare(
+        group_openid="GROUP",
+        file_type=3,
+        file_name="a.mp3",
+        file_size=1,
+        md5="m",
+        sha1="s",
+        md5_10m="m",
+    )
+    assert adapter.requests[-1].json["file_name"] == "a.mp3"
+    await bot.post_group_upload_prepare(
+        group_openid="GROUP",
+        file_type=4,
+        file_name="anything",
+        file_size=1,
+        md5="m",
+        sha1="s",
+        md5_10m="m",
+    )
+    assert adapter.requests[-1].json["file_type"] == 4
 
 
 @pytest.mark.asyncio
@@ -2245,6 +2355,16 @@ def test_handle_audit_accepts_null_data():
     assert bot._handle_response(Response(200, content='{"data": null}')) == {
         "data": None
     }
+
+
+def test_handle_response_raises_audit_exception():
+    bot, _ = create_bot()
+    content = json.dumps({"data": {"message_audit": {"audit_id": "AUDIT"}}})
+
+    with pytest.raises(AuditException) as exc_info:
+        bot._handle_response(Response(200, content=content))
+
+    assert exc_info.value.audit_id == "AUDIT"
 
 
 @pytest.mark.asyncio

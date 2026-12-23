@@ -44,7 +44,6 @@ class Payload(BaseModel):
 class Dispatch(Payload):
     opcode: Literal[Opcode.DISPATCH] = Field(Opcode.DISPATCH)
     data: dict | str
-    sequence: int | None = Field(default=None, exclude=True)
     type: str
     id: str | None = None
 
