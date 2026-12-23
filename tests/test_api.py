@@ -1326,6 +1326,9 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
     await bot.post_group_files(
         group_openid="GROUP", file_type=3, url="https://example.com/a.wav"
     )
+    await bot.post_group_files(
+        group_openid="GROUP", file_type=3, url="https://example.com/a.silk"
+    )
     # URL 上传的 file_name 可省略；可选 file_name 无后缀时不额外拦截
     await bot.post_c2c_files(
         openid="USER",
@@ -1336,6 +1339,10 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
     assert adapter.requests[-1].json["file_name"] == "image"
     await bot.post_c2c_files(
         openid="USER", file_type=1, url="https://example.com/download"
+    )
+    assert adapter.requests[-1].json["url"] == "https://example.com/download"
+    await bot.post_group_files(
+        group_openid="GROUP", file_type=1, url="https://example.com/download"
     )
     assert adapter.requests[-1].json["url"] == "https://example.com/download"
     # str 按 base64 解码后的二进制大小校验，编码后长度超过 5M 仍应通过

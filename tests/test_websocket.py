@@ -109,6 +109,7 @@ READY_PAYLOAD = json.dumps(
         },
     }
 )
+HELLO_PAYLOAD = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
 
 
 class ScriptedWebSocket:
@@ -225,9 +226,9 @@ async def _run_forward_ws(
     )
 
 
-def _ready_ws_responses() -> list:
+def _ready_ws_responses() -> list[str | Exception]:
     return [
-        json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}}),
+        HELLO_PAYLOAD,
         READY_PAYLOAD,
         WebSocketClosed(4915),
     ]
@@ -314,7 +315,7 @@ async def test_fatal_close_code_stops_reconnecting(monkeypatch):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
     ws = ScriptedWebSocket(
         [
-            json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}}),
+            HELLO_PAYLOAD,
             READY_PAYLOAD,
             WebSocketClosed(4914),
         ]
@@ -338,14 +339,14 @@ async def test_non_resumable_close_resets_state(monkeypatch, close_code):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
     first_ws = ScriptedWebSocket(
         [
-            json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}}),
+            HELLO_PAYLOAD,
             READY_PAYLOAD,
             WebSocketClosed(close_code),
         ]
     )
     second_ws = ScriptedWebSocket(
         [
-            json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}}),
+            HELLO_PAYLOAD,
             WebSocketClosed(4915),
         ]
     )
@@ -368,7 +369,7 @@ async def test_non_resumable_close_resets_state(monkeypatch, close_code):
 @pytest.mark.parametrize("close_code", [1000, 1006, 4008, 4009])
 async def test_resumable_close_reconnects_with_resume(monkeypatch, close_code):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     dispatch = json.dumps({"op": 0, "s": 42, "t": "GROUP_AT_MESSAGE_CREATE", "d": {}})
     first_ws = ScriptedWebSocket(
         [hello, READY_PAYLOAD, dispatch, WebSocketClosed(close_code)]
@@ -393,7 +394,7 @@ async def test_resumable_close_reconnects_with_resume(monkeypatch, close_code):
 @pytest.mark.asyncio
 async def test_multi_shard_forward_ws_identifies_each_shard(monkeypatch):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     ws_a = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     ws_b = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     sockets = [ws_a, ws_b]
@@ -452,7 +453,7 @@ async def test_heartbeat_uses_own_state_and_sends_null_sequence():
 @pytest.mark.asyncio
 async def test_manual_shard_single_connection_disconnects_on_fatal_close(monkeypatch):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     adapter = _make_adapter(lambda: ws)
     bot = _make_bot(adapter)
@@ -615,7 +616,7 @@ async def test_session_start_limiter_resets_remaining_after_reset_after(fake_clo
 @pytest.mark.asyncio
 async def test_forward_ws_stops_when_remaining_exhausted_on_reconnect(monkeypatch):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4006)])
     calls = 0
     sockets = [ws]
@@ -642,7 +643,7 @@ async def test_forward_ws_stops_when_remaining_exhausted_on_reconnect(monkeypatc
 @pytest.mark.asyncio
 async def test_forward_ws_resume_does_not_consume_remaining(monkeypatch):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     ws = ScriptedWebSocket([hello, WebSocketClosed(4915)])
     adapter = _make_adapter(lambda: ws)
     bot = _make_bot(adapter)
@@ -663,6 +664,25 @@ async def test_forward_ws_resume_does_not_consume_remaining(monkeypatch):
     # Resume 不占用窗口，后续 Identify 可立即获得配额
     assert await asyncio.wait_for(limiter.acquire(), timeout=0.1)
     assert limiter.remaining == 0
+
+
+@pytest.mark.asyncio
+async def test_forward_ws_resumes_after_loop_error(monkeypatch):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    first_ws = ScriptedWebSocket(
+        [HELLO_PAYLOAD, READY_PAYLOAD, RuntimeError("loop failed")]
+    )
+    second_ws = ScriptedWebSocket([HELLO_PAYLOAD, WebSocketClosed(4915)])
+    sockets = [first_ws, second_ws]
+    adapter = _make_adapter(lambda: sockets.pop(0))
+    bot = _make_bot(adapter)
+    state = _ConnectionState(shard=(0, 1), single_connection=True)
+
+    await asyncio.wait_for(adapter._forward_ws(bot, GATEWAY_URL, state), timeout=1)
+
+    assert [payload["op"] for payload in first_ws.sent] == [2]
+    assert [payload["op"] for payload in second_ws.sent] == [6]
+    assert second_ws.sent[0]["d"]["session_id"] == "SESSION_1"
 
 
 @pytest.mark.asyncio
@@ -698,6 +718,11 @@ async def test_session_start_limiter_release_removes_exact_window_slot(fake_cloc
     # 已释放的许可重复 release 不再多退配额
     await limiter.release(permit_a)
     assert limiter.remaining == 8
+    # t=5.5 时必须仍受 b（t=1）约束等到 t=6，证明移除的是 a 而非 b
+    fake_clock.now = 5.5
+    assert await limiter.acquire()
+    assert fake_clock.sleeps == [0.5]
+    assert limiter.remaining == 7
 
 
 @pytest.mark.asyncio
@@ -724,7 +749,7 @@ async def test_session_start_limiter_release_after_reset_only_refunds_old_cycle(
 @pytest.mark.asyncio
 async def test_session_start_limiter_release_refreshes_after_reset(fake_clock):
     limiter = _SessionStartLimiter(
-        remaining=1, max_concurrency=10, total=1, reset_after_ms=1000
+        remaining=1, max_concurrency=10, total=2, reset_after_ms=1000
     )
     old_permit = await limiter.acquire()
     assert old_permit
@@ -733,7 +758,17 @@ async def test_session_start_limiter_release_refreshes_after_reset(fake_clock):
     # release 自身应触发重置刷新，但旧周期许可不再归还新周期配额
     await limiter.release(old_permit)
 
-    assert limiter.remaining == 1
+    assert limiter.remaining == 2
+
+
+@pytest.mark.asyncio
+async def test_session_start_limiter_total_zero_has_no_capacity():
+    limiter = _SessionStartLimiter(
+        remaining=0, max_concurrency=1, total=0, reset_after_ms=0
+    )
+
+    assert limiter.planned_shards(2) is None
+    assert await limiter.acquire() is None
 
 
 @pytest.mark.asyncio
@@ -815,7 +850,7 @@ async def test_acquire_release_wakes_during_reset(blocking_sleep):
     "reply",
     [
         json.dumps({"op": 9}),
-        json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}}),
+        HELLO_PAYLOAD,
         json.dumps({"op": 0, "s": 1, "t": "RESUMED", "d": {}}),
     ],
 )
@@ -860,7 +895,7 @@ async def test_identify_receive_error_rolls_back_session_quota():
 )
 async def test_forward_ws_retries_identify_after_failure(monkeypatch, failure):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     first_ws = ScriptedWebSocket([hello, failure])
     second_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     sockets = [first_ws, second_ws]
@@ -879,9 +914,34 @@ async def test_forward_ws_retries_identify_after_failure(monkeypatch, failure):
 
 
 @pytest.mark.asyncio
+async def test_forward_ws_releases_quota_before_reconnect_backoff(monkeypatch):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 5)
+    ws = ScriptedWebSocket([HELLO_PAYLOAD, json.dumps({"op": 9})])
+    adapter = _make_adapter(lambda: ws)
+    bot = _make_bot(adapter)
+    state = _ConnectionState(shard=(0, 1), single_connection=True)
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    task = asyncio.create_task(
+        adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter)
+    )
+    try:
+        for _ in range(100):
+            if limiter.remaining == 1:
+                break
+            await asyncio.sleep(0.01)
+        assert limiter.remaining == 1
+        assert not task.done()
+        # backoff 期间配额已释放，其他等待者可立即获取
+        assert await asyncio.wait_for(limiter.acquire(), timeout=0.1)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_forward_ws_retries_identify_after_ready_parse_failure(monkeypatch):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     malformed_ready = json.dumps({"op": 0, "s": 1, "t": "READY", "d": {}})
     first_ws = ScriptedWebSocket([hello, malformed_ready])
     second_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
@@ -905,7 +965,7 @@ async def test_forward_ws_other_shard_connects_after_failed_identify_releases(
     monkeypatch,
 ):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     failing_ws = ScriptedWebSocket([hello, json.dumps({"op": 9})])
     ready_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     sockets = [failing_ws, ready_ws]
@@ -933,7 +993,7 @@ async def test_forward_ws_other_shard_connects_after_failed_identify_releases(
 async def test_forward_ws_waiter_woken_by_other_shard_release_during_reset(
     blocking_sleep,
 ):
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     adapter = _make_adapter(lambda: ws)
     bot = _make_bot(adapter)
@@ -1028,7 +1088,7 @@ async def test_token_failure_does_not_consume_quota():
 @pytest.mark.asyncio
 async def test_forward_ws_connect_failure_does_not_consume_remaining(monkeypatch):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     second_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     calls = 0
 
@@ -1056,7 +1116,7 @@ async def test_forward_ws_connect_failure_does_not_consume_remaining(monkeypatch
 @pytest.mark.asyncio
 async def test_forward_ws_failed_hello_does_not_consume_remaining(monkeypatch):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     first_ws = ScriptedWebSocket(["invalid"])
     second_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     sockets = [first_ws, second_ws]
@@ -1172,13 +1232,14 @@ async def test_run_bot_websocket_multi_shard_reset_after_zero_starts_immediately
 
 
 @pytest.mark.asyncio
-async def test_run_bot_websocket_stops_when_total_zero(monkeypatch):
+@pytest.mark.parametrize("shards", [1, 2])
+async def test_run_bot_websocket_stops_when_total_zero(monkeypatch, shards):
     ws_calls: list[None] = []
     _, tasks = await _run_bot_websocket(
         monkeypatch,
         lambda: ws_calls.append(None),
         gateway_info=_gateway_info(
-            remaining=0, shards=1, max_concurrency=1, total=0, reset_after=0
+            remaining=0, shards=shards, max_concurrency=1, total=0, reset_after=0
         ),
     )
 
@@ -1223,7 +1284,7 @@ async def test_run_bot_websocket_manual_shard_disconnects_on_fatal_close(monkeyp
 
 @pytest.mark.asyncio
 async def test_run_bot_websocket_sharded_keeps_bot_connected(monkeypatch):
-    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    hello = HELLO_PAYLOAD
     first_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4006)])
     reconnect_ws = ScriptedWebSocket([hello, WebSocketClosed(4915)])
     other_shard_ws = ScriptedWebSocket([hello, WebSocketClosed(4915)])
