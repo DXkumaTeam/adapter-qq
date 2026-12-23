@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 from nonebot.drivers import Response
 from nonebot.exception import ActionFailed as BaseActionFailed
@@ -9,21 +10,22 @@ from nonebot.exception import NoLogException as BaseNoLogException
 
 from .store import audit_result
 
+_BODY_UNSET: Any = object()
 
-def get_trace_id(response: Response, body: dict | None = None) -> str | None:
+
+def get_trace_id(response: Response, body: Any = _BODY_UNSET) -> str | None:
     """优先读取响应头 X-Tps-trace-ID，缺失时回退到响应体 trace_id。"""
     trace_id = response.headers.get("X-Tps-trace-ID")
     if trace_id:
         return str(trace_id)
-    if body is None:
+    if body is _BODY_UNSET:
         if not response.content:
             return None
         try:
-            parsed = json.loads(response.content)
+            body = json.loads(response.content)
         except Exception:
             return None
-        body = parsed if isinstance(parsed, dict) else None
-    if body is None:
+    if not isinstance(body, dict):
         return None
     body_trace_id = body.get("trace_id")
     if body_trace_id in (None, ""):
@@ -41,15 +43,21 @@ class NoLogException(BaseNoLogException, QQAdapterException):
 
 
 class ActionFailed(BaseActionFailed, QQAdapterException):
-    def __init__(self, response: Response):
+    def __init__(self, response: Response, body: Any = _BODY_UNSET):
         self.response = response
 
         self.body: dict | None = None
-        if response.content:
+        if body is not _BODY_UNSET:
+            if isinstance(body, dict):
+                self.body = body
+        elif response.content:
             try:
-                self.body = json.loads(response.content)
+                parsed = json.loads(response.content)
             except Exception:
                 pass
+            else:
+                if isinstance(parsed, dict):
+                    self.body = parsed
 
     @property
     def status_code(self) -> int:

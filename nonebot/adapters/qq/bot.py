@@ -1,7 +1,7 @@
 import asyncio
 from base64 import b64encode
 from collections.abc import Awaitable, Callable
-from contextlib import nullcontext, suppress
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -177,7 +177,17 @@ DEFAULT_FILENAMES = {
     1: "image.png",
     2: "video.mp4",
     3: "audio.silk",
-    4: DEFAULT_FILENAME,
+}
+# 文档：图片支持 png/jpg，视频支持 mp4，语音单聊支持 silk、群聊支持 silk/mp3/wav；
+# 文件类型 4 不限制扩展名
+FILE_TYPE_EXTENSIONS: dict[int, frozenset[str]] = {
+    1: frozenset({".png", ".jpg", ".jpeg"}),
+    2: frozenset({".mp4"}),
+    3: frozenset({".silk"}),
+}
+GROUP_FILE_TYPE_EXTENSIONS: dict[int, frozenset[str]] = {
+    **FILE_TYPE_EXTENSIONS,
+    3: frozenset({".silk", ".mp3", ".wav"}),
 }
 
 # 文档规定 file_data 二进制直传上限为 5 MB，超过后走分片上传
@@ -253,10 +263,35 @@ def _str_or_none(value: Any) -> str | None:
     return str(value) if value is not None else None
 
 
-def _default_file_name(file_type: int | None, data: bytes | str | None = None) -> str:
-    if file_type == 1 and isinstance(data, bytes) and data.startswith(b"\xff\xd8\xff"):
-        return "image.jpg"
+_BODY_UNSET: Any = object()
+
+
+def _validate_media_url(url: str) -> None:
+    if urlparse(url).scheme not in ("http", "https"):
+        raise ValueError("媒体 url 必须为 http/https 地址")
+
+
+def _default_file_name(
+    file_type: int | None,
+    data: bytes | str | None = None,
+    *,
+    is_group: bool = False,
+) -> str:
+    if isinstance(data, bytes):
+        if file_type == 1 and data.startswith(b"\xff\xd8\xff"):
+            return "image.jpg"
+        if is_group and file_type == 3:
+            if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
+                return "audio.wav"
+            if data.startswith(b"ID3") or (
+                len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0
+            ):
+                return "audio.mp3"
     return DEFAULT_FILENAMES.get(file_type, DEFAULT_FILENAME)
+
+
+def _file_data_size(file_data: bytes | str) -> int:
+    return len(file_data.encode()) if isinstance(file_data, str) else len(file_data)
 
 
 def _validate_file_upload(
@@ -266,26 +301,58 @@ def _validate_file_upload(
     file_data: str | bytes | None,
     file_name: str | None,
     upload_id: str | None,
+    is_group: bool = False,
 ) -> None:
+    if file_type is not None and (
+        isinstance(file_type, bool)
+        or not isinstance(file_type, int)
+        or file_type not in (1, 2, 3, 4)
+    ):
+        raise ValueError("file_type 必须为 1-4 的整数")
+    if url is not None:
+        _validate_media_url(url)
     if upload_id is not None:
         if not file_name:
             raise ValueError("分片上传合并时 file_name 必填")
-        return
-    if file_type is None:
-        raise ValueError("file_type must be provided if upload_id is not provided")
-    if file_data is not None:
-        if not file_name:
-            raise ValueError("二进制上传时 file_name 必填")
-        if isinstance(file_data, bytes) and len(file_data) > FILE_UPLOAD_DIRECT_LIMIT:
-            raise ValueError(
-                f"二进制直传 file_data 不能超过 {FILE_UPLOAD_DIRECT_LIMIT} 字节，"
-                "超过请使用 URL 或分片上传"
-            )
-    elif url is not None:
-        if urlparse(url).scheme not in ("http", "https"):
-            raise ValueError("媒体 url 必须为 http/https 地址")
     else:
-        raise ValueError("必须提供 url、file_data 或 upload_id 之一")
+        if file_data is None and url is None:
+            raise ValueError("必须提供 url、file_data 或 upload_id 之一")
+        if file_data is not None:
+            if not file_name:
+                raise ValueError("二进制上传时 file_name 必填")
+            if _file_data_size(file_data) > FILE_UPLOAD_DIRECT_LIMIT:
+                raise ValueError(
+                    f"二进制直传 file_data 不能超过 {FILE_UPLOAD_DIRECT_LIMIT} 字节，"
+                    "超过请使用 URL 或分片上传"
+                )
+    if file_type is not None and file_type != 4 and file_name:
+        suffix = Path(file_name).suffix.lower()
+        allowed = (
+            GROUP_FILE_TYPE_EXTENSIONS if is_group else FILE_TYPE_EXTENSIONS
+        ).get(file_type)
+        if suffix and allowed and suffix not in allowed:
+            raise ValueError(
+                f"file_type={file_type} 不支持 {suffix} 文件，"
+                f"支持：{'/'.join(sorted(allowed))}"
+            )
+
+
+def _validate_int_range(value: Any, *, name: str, minimum: int, maximum: int) -> None:
+    if value is None:
+        return
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not minimum <= value <= maximum
+    ):
+        raise ValueError(f"{name} 必须为 {minimum}-{maximum} 的整数")
+
+
+def _validate_role_fields(
+    name: str | None, color: float | None, hoist: bool | None
+) -> None:
+    if name is None and color is None and hoist is None:
+        raise ValueError("至少需要提供 name、color、hoist 之一")
 
 
 def _is_retryable_server_error(code: Any) -> bool:
@@ -709,7 +776,9 @@ class Bot(BaseBot):
         return kwargs
 
     @staticmethod
-    def _extract_qq_media(message: Message) -> dict[str, Any]:
+    def _extract_qq_media(
+        message: Message, *, is_group: bool = False
+    ) -> dict[str, Any]:
         kwargs = {}
         file_segment = None
         if image := message["image"]:
@@ -741,11 +810,10 @@ class Bot(BaseBot):
             content = file_segment.data["content"]
             kwargs["file_data"] = content
             kwargs["file_name"] = file_segment.data["file_name"] or _default_file_name(
-                kwargs.get("file_type"), content
+                kwargs.get("file_type"), content, is_group=is_group
             )
         elif url := kwargs.get("url"):
-            if urlparse(url).scheme not in ("http", "https"):
-                raise ValueError("媒体 url 必须为 http/https 地址")
+            _validate_media_url(url)
         return kwargs
 
     @staticmethod
@@ -1051,7 +1119,7 @@ class Bot(BaseBot):
         """为 msg_type=7 的消息上传媒体并构造 media 字段；大文件走分片上传。"""
         if msg_type != 7:
             return None
-        media_kwargs = self._extract_qq_media(message)
+        media_kwargs = self._extract_qq_media(message, is_group=is_group)
         chunked = (
             isinstance(media_kwargs.get("file_data"), bytes)
             and len(media_kwargs["file_data"]) > FILE_UPLOAD_DIRECT_LIMIT
@@ -1392,38 +1460,56 @@ class Bot(BaseBot):
         raise RuntimeError("Event cannot be replied to!")
 
     # API request methods
-    def _handle_audit(self, response: Response) -> None:
+    @staticmethod
+    def _audit_id_from_body(body: Any) -> str | None:
+        if not isinstance(body, dict):
+            return None
+        data = body.get("data")
+        if not isinstance(data, dict):
+            return None
+        message_audit = data.get("message_audit")
+        if not isinstance(message_audit, dict):
+            return None
+        return message_audit.get("audit_id") or None
+
+    def _handle_audit(self, response: Response, body: Any = _BODY_UNSET) -> None:
         if 200 <= response.status_code <= 202:
-            with suppress(json.JSONDecodeError):
-                if (
-                    response.content
-                    and (content := json.loads(response.content))
-                    and isinstance(content, dict)
-                    and (
-                        audit_id := (
-                            (content.get("data") or {})
-                            .get("message_audit", {})
-                            .get("audit_id", None)
-                        )
-                    )
-                ):
-                    raise AuditException(audit_id)
+            if body is _BODY_UNSET:
+                if not response.content:
+                    return
+                try:
+                    body = json.loads(response.content)
+                except Exception:
+                    return
+            if audit_id := self._audit_id_from_body(body):
+                raise AuditException(audit_id)
 
     def _handle_response(self, response: Response) -> Any:
-        if trace_id := get_trace_id(response):
+        parsed: Any = None
+        parse_error: Exception | None = None
+        if response.content:
+            try:
+                parsed = json.loads(response.content)
+            except Exception as e:
+                parse_error = e
+
+        if trace_id := get_trace_id(response, parsed):
             log(
                 "TRACE",
                 f"Called API {response.request and response.request.url} "
                 f"response {response.status_code} with trace id {trace_id}",
             )
 
-        self._handle_audit(response)
+        self._handle_audit(response, parsed)
 
+        body = parsed if isinstance(parsed, dict) else None
         # 文档规定 201/202 为异步成功（如进入审核），仍可能带返回体
         if 200 <= response.status_code < 300:
             if not response.content:
                 return None
-            data = json.loads(response.content)
+            if parse_error is not None:
+                raise parse_error
+            data = parsed
             # 平台可能以 2xx + 非零 err_code（或鉴权接口的 code）表示业务失败
             code = (
                 data.get("err_code", data.get("code", 0))
@@ -1431,16 +1517,16 @@ class Bot(BaseBot):
                 else 0
             )
             if code not in (None, 0, "0"):
-                raise ActionFailed(response)
+                raise ActionFailed(response, body=body)
             return data
         elif response.status_code == 401:
-            raise UnauthorizedException(response)
+            raise UnauthorizedException(response, body=body)
         elif response.status_code in (404, 405):
             raise ApiNotAvailable
         elif response.status_code == 429:
-            raise RateLimitException(response)
+            raise RateLimitException(response, body=body)
         else:
-            raise ActionFailed(response)
+            raise ActionFailed(response, body=body)
 
     async def _request(
         self,
@@ -1732,6 +1818,9 @@ class Bot(BaseBot):
         *,
         channel_id: str,
         name: str | None = None,
+        # 文档请求体未列出 type/sub_type，保留参数兼容旧调用，仅在显式传入时发送
+        type: ChannelType | int | None = None,
+        sub_type: ChannelSubType | int | None = None,
         position: int | None = None,
         parent_id: str | None = None,
         private_type: int | None = None,
@@ -1743,6 +1832,8 @@ class Bot(BaseBot):
             json=exclude_none(
                 {
                     "name": name,
+                    "type": type,
+                    "sub_type": sub_type,
                     "position": position,
                     "parent_id": parent_id,
                     "private_type": private_type,
@@ -1769,8 +1860,7 @@ class Bot(BaseBot):
         after: str | None = None,
         limit: int | None = None,
     ) -> list[Member]:
-        if limit is not None and not 1 <= limit <= 400:
-            raise ValueError("limit 必须为 1-400")
+        _validate_int_range(limit, name="limit", minimum=1, maximum=400)
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath("guilds", guild_id, "members"),
@@ -1787,8 +1877,7 @@ class Bot(BaseBot):
         start_index: str | None = None,
         limit: int | None = None,
     ) -> GetRoleMembersReturn:
-        if limit is not None and not 1 <= limit <= 400:
-            raise ValueError("limit 必须为 1-400")
+        _validate_int_range(limit, name="limit", minimum=1, maximum=400)
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(
@@ -1849,8 +1938,7 @@ class Bot(BaseBot):
         color: float | None = None,
         hoist: bool | None = None,
     ) -> PostGuildRoleReturn:
-        if name is None and color is None and hoist is None:
-            raise ValueError("至少需要提供 name、color、hoist 之一")
+        _validate_role_fields(name, color, hoist)
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("guilds", guild_id, "roles"),
@@ -1874,8 +1962,7 @@ class Bot(BaseBot):
         color: float | None = None,
         hoist: bool | None = None,
     ) -> PatchGuildRoleReturn:
-        if name is None and color is None and hoist is None:
-            raise ValueError("至少需要提供 name、color、hoist 之一")
+        _validate_role_fields(name, color, hoist)
         request = Request(
             "PATCH",
             self.adapter.get_api_base().joinpath("guilds", guild_id, "roles", role_id),
@@ -2837,6 +2924,7 @@ class Bot(BaseBot):
             file_data=file_data,
             file_name=file_name,
             upload_id=upload_id,
+            is_group=False,
         )
         if isinstance(file_data, bytes):
             file_data = b64encode(file_data).decode()
@@ -3349,6 +3437,7 @@ class Bot(BaseBot):
             file_data=file_data,
             file_name=file_name,
             upload_id=upload_id,
+            is_group=True,
         )
         if isinstance(file_data, bytes):
             file_data = b64encode(file_data).decode()
