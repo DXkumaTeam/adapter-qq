@@ -624,12 +624,89 @@ async def test_forward_ws_resume_does_not_consume_remaining(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_identify_failure_rolls_back_session_quota():
+async def test_session_start_limiter_release_keeps_other_window_slot(fake_clock):
+    limiter = _SessionStartLimiter(remaining=10, max_concurrency=1)
+
+    permit_a = await limiter.acquire()
+    assert permit_a
+    fake_clock.now = 5.0
+    permit_b = await limiter.acquire()
+    assert permit_b
+    await limiter.release(permit_a)
+    permit_c = await limiter.acquire()
+    assert permit_c
+    assert fake_clock.sleeps == [5.0]
+
+
+@pytest.mark.asyncio
+async def test_session_start_limiter_release_not_blocked_by_waiter(
+    monkeypatch, fake_clock
+):
+    limiter = _SessionStartLimiter(remaining=5, max_concurrency=1)
+    permit = await limiter.acquire()
+    sleep_started = asyncio.Event()
+    release_sleep = asyncio.Event()
+
+    async def blocking_sleep(delay):
+        sleep_started.set()
+        await release_sleep.wait()
+        fake_clock.now += delay
+
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.asyncio.sleep", blocking_sleep)
+    waiter = asyncio.create_task(limiter.acquire())
+    await asyncio.wait_for(sleep_started.wait(), timeout=1)
+
+    # release 不应被 waiter 的等待持锁阻塞
+    await asyncio.wait_for(limiter.release(permit), timeout=0.1)
+    release_sleep.set()
+    waiter_permit = await asyncio.wait_for(waiter, timeout=1)
+
+    assert waiter_permit
+    assert limiter.remaining == 4
+
+
+@pytest.mark.asyncio
+async def test_wait_until_available_release_not_blocked_during_reset(
+    monkeypatch, fake_clock
+):
+    limiter = _SessionStartLimiter(
+        remaining=1, max_concurrency=1, total=1, reset_after_ms=5000
+    )
+    permit = await limiter.acquire()
+    sleep_started = asyncio.Event()
+    release_sleep = asyncio.Event()
+
+    async def blocking_sleep(delay):
+        sleep_started.set()
+        await release_sleep.wait()
+        fake_clock.now += delay
+
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.asyncio.sleep", blocking_sleep)
+    waiter = asyncio.create_task(limiter.wait_until_available())
+    await asyncio.wait_for(sleep_started.wait(), timeout=1)
+
+    await asyncio.wait_for(limiter.release(permit), timeout=0.1)
+    assert limiter.remaining == 1
+    release_sleep.set()
+
+    assert await asyncio.wait_for(waiter, timeout=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply",
+    [
+        json.dumps({"op": 9}),
+        json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}}),
+        json.dumps({"op": 0, "s": 1, "t": "RESUMED", "d": {}}),
+    ],
+)
+async def test_identify_failure_rolls_back_session_quota(reply):
     adapter = _make_adapter(lambda: None)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
     limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
-    ws = ScriptedWebSocket([json.dumps({"op": 9})])
+    ws = ScriptedWebSocket([reply])
 
     result = await adapter._authenticate(bot, ws, state, limiter=limiter)  # type: ignore[arg-type]
 
@@ -637,6 +714,41 @@ async def test_identify_failure_rolls_back_session_quota():
     assert limiter.remaining == 1
     # 窗口占用也一并回滚
     assert await limiter.acquire()
+    assert limiter.remaining == 0
+
+
+@pytest.mark.asyncio
+async def test_identify_receive_error_rolls_back_session_quota():
+    adapter = _make_adapter(lambda: None)
+    bot = _make_bot(adapter)
+    state = _ConnectionState(shard=(0, 1), single_connection=True)
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    ws = ScriptedWebSocket([WebSocketClosed(4006)])
+
+    with pytest.raises(WebSocketClosed):
+        await adapter._authenticate(bot, ws, state, limiter=limiter)  # type: ignore[arg-type]
+
+    assert limiter.remaining == 1
+
+
+@pytest.mark.asyncio
+async def test_forward_ws_retries_identify_after_failure(monkeypatch):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    first_ws = ScriptedWebSocket([hello, json.dumps({"op": 9})])
+    second_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
+    sockets = [first_ws, second_ws]
+    adapter = _make_adapter(lambda: sockets.pop(0))
+    bot = _make_bot(adapter)
+    state = _ConnectionState(shard=(0, 1), single_connection=True)
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+
+    await asyncio.wait_for(
+        adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter), timeout=1
+    )
+
+    assert not sockets
+    assert second_ws.sent[0]["op"] == 2
     assert limiter.remaining == 0
 
 
@@ -721,6 +833,39 @@ async def test_forward_ws_failed_hello_does_not_consume_remaining(monkeypatch):
     assert not sockets
     assert second_ws.sent[0]["op"] == 2
     assert limiter.remaining == 0
+
+
+@pytest.mark.asyncio
+async def test_run_bot_websocket_waits_reset_after_when_remaining_zero(
+    monkeypatch, fake_clock
+):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
+    adapter = _make_adapter(lambda: ws)
+    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
+        qq_custom_gateway_url=None
+    )
+    monkeypatch.setattr(
+        Bot,
+        "shard_url_get",
+        AsyncMock(
+            return_value=_gateway_info(
+                remaining=0, shards=1, max_concurrency=1, total=1, reset_after=5000
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
+    )
+    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
+
+    await adapter.run_bot_websocket(bot_info)
+    assert len(adapter.tasks) == 1
+    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
+
+    assert ws.sent[0]["op"] == 2
+    assert fake_clock.sleeps == [5.0]
 
 
 @pytest.mark.asyncio

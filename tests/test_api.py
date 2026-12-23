@@ -1255,11 +1255,27 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
             openid="USER", file_type=1, url="https://example.com/a.gif"
         )
     with pytest.raises(ValueError, match="不支持"):
+        await bot.post_group_files(
+            group_openid="GROUP",
+            file_type=1,
+            url="https://example.com/a.gif",
+        )
+    # 显式 file_name 合法时不因 URL 路径后缀而误拒
+    await bot.post_c2c_files(
+        openid="USER",
+        file_type=1,
+        url="https://example.com/a.gif",
+        file_name="image",
+    )
+    assert adapter.requests[-1].json["file_name"] == "image"
+    # 二进制上传同时带 url 时校验 url 路径后缀
+    with pytest.raises(ValueError, match="不支持"):
         await bot.post_c2c_files(
             openid="USER",
             file_type=1,
+            file_data=b"data",
+            file_name="a.png",
             url="https://example.com/a.gif",
-            file_name="image",
         )
     # URL 上传的 file_name 可省略；可选 file_name 无后缀时不额外拦截
     await bot.post_c2c_files(
@@ -1358,6 +1374,26 @@ async def test_upload_prepare_validates_file_type_and_extension():
             group_openid="GROUP",
             file_type=3,
             file_name="audio",
+            file_size=1,
+            md5="m",
+            sha1="s",
+            md5_10m="m",
+        )
+    with pytest.raises(ValueError, match="file_type"):
+        await bot.post_group_upload_prepare(
+            group_openid="GROUP",
+            file_type=None,  # type: ignore[arg-type]
+            file_name="a.png",
+            file_size=1,
+            md5="m",
+            sha1="s",
+            md5_10m="m",
+        )
+    with pytest.raises(ValueError, match="file_name"):
+        await bot.post_group_upload_prepare(
+            group_openid="GROUP",
+            file_type=1,
+            file_name="",
             file_size=1,
             md5="m",
             sha1="s",

@@ -83,6 +83,11 @@ class _ConnectionState:
         self.sequence = None
 
 
+@dataclass(frozen=True)
+class _SessionPermit:
+    started_at: float
+
+
 class _SessionStartLimiter:
     """限制新建 WebSocket Session：5 秒滑动窗口内最多 max_concurrency 个，
     且不超过 remaining；remaining 耗尽后按 reset_after 等待重置。
@@ -100,70 +105,76 @@ class _SessionStartLimiter:
         self.remaining = initial
         self.max_concurrency = max(max_concurrency, 1)
         self.total = max(total, initial) if total is not None else initial
-        self._reset_interval = max(reset_after_ms, 0) / 1000
+        reset_seconds = max(reset_after_ms, 0) / 1000
         self._lock = asyncio.Lock()
         self._starts: list[float] = []
         self._reset_at: float | None = (
-            time.monotonic() + self._reset_interval
-            if self._reset_interval > 0
-            else None
+            time.monotonic() + reset_seconds if reset_seconds > 0 else None
         )
+
+    @property
+    def will_reset(self) -> bool:
+        return self._reset_at is not None and self.total > 0
 
     def _refresh_remaining(self, now: float) -> None:
         if self._reset_at is not None and now >= self._reset_at:
             self.remaining = self.total
-            self._reset_at = (
-                now + SESSION_START_RESET_INTERVAL_SECONDS
-                if self._reset_interval > 0
-                else None
-            )
+            self._reset_at = now + SESSION_START_RESET_INTERVAL_SECONDS
+
+    def _available_delay(self, now: float) -> float | None:
+        """remaining 可用返回 0；需等待重置返回秒数；无法重置返回 None。"""
+        self._refresh_remaining(now)
+        if self.remaining > 0:
+            return 0.0
+        if self._reset_at is None or self.total <= 0:
+            return None
+        return max(self._reset_at - now, 0.0)
 
     async def wait_until_available(self) -> bool:
         """等待 remaining 可用（含 reset_after 重置），不消耗配额。"""
-        async with self._lock:
-            while True:
-                now = time.monotonic()
-                self._refresh_remaining(now)
-                if self.remaining > 0:
-                    return True
-                if self._reset_at is None or self.total <= 0:
-                    return False
-                delay = self._reset_at - now
-                if delay > 0:
-                    await asyncio.sleep(delay)
+        while True:
+            async with self._lock:
+                delay = self._available_delay(time.monotonic())
+            if delay is None:
+                return False
+            if delay <= 0:
+                return True
+            await asyncio.sleep(delay)
 
-    async def acquire(self) -> bool:
-        """获取一次新建 Session 许可；无可用配额且无法重置时返回 False。"""
-        async with self._lock:
-            while True:
+    async def acquire(self) -> _SessionPermit | None:
+        """获取一次新建 Session 许可；无可用配额且无法重置时返回 None。"""
+        while True:
+            async with self._lock:
                 now = time.monotonic()
-                self._refresh_remaining(now)
-                if self.remaining <= 0:
-                    if self._reset_at is None or self.total <= 0:
-                        return False
-                    delay = self._reset_at - now
-                    if delay > 0:
-                        await asyncio.sleep(delay)
-                        continue
-                now = time.monotonic()
-                self._starts = [
-                    start
-                    for start in self._starts
-                    if now - start < SESSION_START_WINDOW_SECONDS
-                ]
-                if len(self._starts) < self.max_concurrency:
-                    self._starts.append(now)
-                    self.remaining -= 1
-                    return True
-                delay = SESSION_START_WINDOW_SECONDS - (now - self._starts[0])
-                await asyncio.sleep(max(delay, 0))
+                delay = self._available_delay(now)
+                if delay is None:
+                    return None
+                if delay <= 0:
+                    self._starts = [
+                        start
+                        for start in self._starts
+                        if now - start < SESSION_START_WINDOW_SECONDS
+                    ]
+                    if len(self._starts) < self.max_concurrency:
+                        self._starts.append(now)
+                        self.remaining -= 1
+                        return _SessionPermit(started_at=now)
+                    delay = max(
+                        SESSION_START_WINDOW_SECONDS - (now - self._starts[0]),
+                        0.0,
+                    )
+            await asyncio.sleep(delay)
 
-    async def release(self) -> None:
+    async def release(self, permit: _SessionPermit) -> None:
         """Session 创建失败时回滚一次配额与窗口占用。"""
         async with self._lock:
-            self.remaining = min(self.remaining + 1, self.total)
-            if self._starts:
-                self._starts.pop()
+            self._refresh_remaining(time.monotonic())
+            if self.remaining < self.total:
+                self.remaining += 1
+            try:
+                self._starts.remove(permit.started_at)
+            except ValueError:
+                pass
 
 
 class Adapter(BaseAdapter):
@@ -273,15 +284,6 @@ class Adapter(BaseAdapter):
             )
             return
 
-        if gateway_info.session_start_limit.remaining <= 0:
-            log(
-                "ERROR",
-                "<r><bg #f8bbd0>Failed to establish connection to QQ "
-                "because of session start limit.</bg #f8bbd0></r>\n"
-                f"{escape_tag(repr(gateway_info))}",
-            )
-            return
-
         limit = gateway_info.session_start_limit
         limiter = _SessionStartLimiter(
             remaining=limit.remaining,
@@ -289,6 +291,9 @@ class Adapter(BaseAdapter):
             total=limit.total,
             reset_after_ms=limit.reset_after,
         )
+        if limit.remaining <= 0 and not limiter.will_reset:
+            self._log_session_limit_exhausted()
+            return
 
         # start connection in single shard mode
         if bot_info.shard is not None:
@@ -301,9 +306,10 @@ class Adapter(BaseAdapter):
             return
 
         # start connection in sharding mode
-        # 每个机器人创建的连接数不能超过 remaining，每 5 秒最多启动
-        # max_concurrency 个 Session
-        shards = min(gateway_info.shards or 1, limiter.remaining)
+        # 每个机器人创建的连接数不能超过 remaining（耗尽后按重置后的 total），
+        # 每 5 秒最多启动 max_concurrency 个 Session
+        shard_limit = limit.remaining if limit.remaining > 0 else limiter.total
+        shards = min(gateway_info.shards or 1, shard_limit)
         for i in range(shards):
             state = _ConnectionState(shard=(i, shards), single_connection=shards == 1)
             task = asyncio.create_task(
@@ -469,7 +475,7 @@ class Adapter(BaseAdapter):
         limiter: _SessionStartLimiter | None = None,
     ) -> Literal[True, False] | None:
         """鉴权连接"""
-        acquired = False
+        permit: _SessionPermit | None = None
         if not state.ready:
             token = await bot._get_authorization_header()
             payload = type_validate_python(
@@ -488,9 +494,9 @@ class Adapter(BaseAdapter):
                 },
             )
             if limiter is not None:
-                if not await limiter.acquire():
+                permit = await limiter.acquire()
+                if permit is None:
                     return False
-                acquired = True
         else:
             payload = type_validate_python(
                 Resume,
@@ -503,25 +509,24 @@ class Adapter(BaseAdapter):
                 },
             )
 
+        session_created = False
         try:
-            await ws.send(self.payload_to_json(payload))
-        except Exception as e:
-            log(
-                "ERROR",
-                "<r><bg #f8bbd0>Error while sending "
-                + ("Identify" if isinstance(payload, Identify) else "Resume")
-                + " event</bg #f8bbd0></r>",
-                e,
-            )
-            if acquired and limiter is not None:
-                await limiter.release()
-            return
-
-        ready_event = None
-        if isinstance(payload, Identify):
-            # https://bot.q.qq.com/wiki/develop/api/gateway/reference.html#_2-%E9%89%B4%E6%9D%83%E8%BF%9E%E6%8E%A5
-            # 鉴权成功之后，后台会下发一个 Ready Event
             try:
+                await ws.send(self.payload_to_json(payload))
+            except Exception as e:
+                log(
+                    "ERROR",
+                    "<r><bg #f8bbd0>Error while sending "
+                    + ("Identify" if isinstance(payload, Identify) else "Resume")
+                    + " event</bg #f8bbd0></r>",
+                    e,
+                )
+                return
+
+            ready_event = None
+            if isinstance(payload, Identify):
+                # https://bot.q.qq.com/wiki/develop/api/gateway/reference.html#_2-%E9%89%B4%E6%9D%83%E8%BF%9E%E6%8E%A5
+                # 鉴权成功之后，后台会下发一个 Ready Event
                 payload = await self.receive_payload(bot, ws, state)
                 if isinstance(payload, InvalidSession):
                     log(
@@ -529,8 +534,6 @@ class Adapter(BaseAdapter):
                         "Received invalid session event from server. "
                         "Try to reconnect...",
                     )
-                    if acquired and limiter is not None:
-                        await limiter.release()
                     return
                 elif not isinstance(payload, Dispatch):
                     log(
@@ -538,8 +541,6 @@ class Adapter(BaseAdapter):
                         "Received unexpected payload while authenticating: "
                         f"{escape_tag(repr(payload))}",
                     )
-                    if acquired and limiter is not None:
-                        await limiter.release()
                     return
 
                 ready_event = self.payload_to_event(payload)
@@ -549,33 +550,31 @@ class Adapter(BaseAdapter):
                         "Received unexpected event while authenticating: "
                         f"{escape_tag(repr(ready_event))}",
                     )
-                    if acquired and limiter is not None:
-                        await limiter.release()
                     return
-            except Exception:
-                if acquired and limiter is not None:
-                    await limiter.release()
-                raise
 
-            bot.on_ready(ready_event)
-            state.session_id = ready_event.session_id
-            if state.sequence is None:
-                state.sequence = payload.sequence
+                bot.on_ready(ready_event)
+                state.session_id = ready_event.session_id
+                if state.sequence is None:
+                    state.sequence = payload.sequence
+                session_created = True
 
-        # only connect for single shard
-        if bot.self_id not in self.bots:
-            self.bot_connect(bot)
-            log(
-                "INFO",
-                f"<y>Bot {escape_tag(bot.self_id)}</y> connected",
-            )
+            # only connect for single shard
+            if bot.self_id not in self.bots:
+                self.bot_connect(bot)
+                log(
+                    "INFO",
+                    f"<y>Bot {escape_tag(bot.self_id)}</y> connected",
+                )
 
-        if ready_event:
-            task = asyncio.create_task(bot.handle_event(ready_event))
-            task.add_done_callback(self.tasks.discard)
-            self.tasks.add(task)
+            if ready_event:
+                task = asyncio.create_task(bot.handle_event(ready_event))
+                task.add_done_callback(self.tasks.discard)
+                self.tasks.add(task)
 
-        return True
+            return True
+        finally:
+            if permit is not None and limiter is not None and not session_created:
+                await limiter.release(permit)
 
     async def _send_heartbeat(self, ws: WebSocket, state: _ConnectionState) -> None:
         payload = type_validate_python(Heartbeat, {"data": state.sequence})
