@@ -300,10 +300,8 @@ def _file_data_size(file_data: bytes | str) -> int:
         return len(file_data.encode())
 
 
-def _validate_file_type(file_type: int | None, *, required: bool = False) -> None:
+def _validate_file_type(file_type: int | None) -> None:
     if file_type is None:
-        if required:
-            raise ValueError("file_type 必填")
         return
     if (
         isinstance(file_type, bool)
@@ -311,16 +309,6 @@ def _validate_file_type(file_type: int | None, *, required: bool = False) -> Non
         or file_type not in (1, 2, 3, 4)
     ):
         raise ValueError("file_type 必须为 1-4 的整数")
-
-
-def _file_type_extensions(
-    file_type: int | None, *, is_group: bool = False
-) -> frozenset[str] | None:
-    if file_type is None or file_type == 4:
-        return None
-    return (GROUP_FILE_TYPE_EXTENSIONS if is_group else FILE_TYPE_EXTENSIONS).get(
-        file_type
-    )
 
 
 def _validate_file_extension(
@@ -331,7 +319,10 @@ def _validate_file_extension(
     is_group: bool = False,
     require_extension: bool = False,
 ) -> None:
-    allowed = _file_type_extensions(file_type, is_group=is_group)
+    if file_type is None or file_type == 4:
+        return
+    extensions = GROUP_FILE_TYPE_EXTENSIONS if is_group else FILE_TYPE_EXTENSIONS
+    allowed = extensions.get(file_type)
     if not allowed:
         return
     supported = "/".join(sorted(allowed))
@@ -357,7 +348,9 @@ def _validate_file_extension(
 def _validate_prepare_file(
     file_type: int | None, file_name: str | None, *, is_group: bool
 ) -> None:
-    _validate_file_type(file_type, required=True)
+    if file_type is None:
+        raise ValueError("file_type 必填")
+    _validate_file_type(file_type)
     if not file_name:
         raise ValueError("file_name 必填")
     _validate_file_extension(
@@ -393,6 +386,7 @@ def _validate_file_upload(
     if file_data is None and url is None:
         raise ValueError("必须提供 url、file_data 或 upload_id 之一")
     if file_data is not None:
+        # 二进制直传以 file_data + file_name 为准，url 仅校验 http/https
         if not file_name:
             raise ValueError("二进制上传时 file_name 必填")
         if _file_data_size(file_data) > FILE_UPLOAD_DIRECT_LIMIT:
@@ -400,20 +394,18 @@ def _validate_file_upload(
                 f"二进制直传 file_data 不能超过 {FILE_UPLOAD_DIRECT_LIMIT} 字节，"
                 "超过请使用 URL 或分片上传"
             )
-        # 二进制上传同时带 url 时也校验 url 路径后缀
         _validate_file_extension(
             file_type,
             file_name=file_name,
-            url=url,
             is_group=is_group,
             require_extension=True,
         )
     else:
-        # URL 上传：有可选 file_name 时以 file_name 后缀为准，否则看 URL 路径
+        # URL 上传：校验 URL 路径后缀；可选的 file_name 若带后缀也应受支持
         _validate_file_extension(
             file_type,
             file_name=file_name,
-            url=None if file_name else url,
+            url=url,
             is_group=is_group,
         )
 
