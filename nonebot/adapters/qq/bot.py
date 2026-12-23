@@ -292,9 +292,10 @@ def _default_file_name(
 def _file_data_size(file_data: bytes | str) -> int:
     if isinstance(file_data, bytes):
         return len(file_data)
-    # str 按 base64 解码后的二进制大小计算，无法解码时退回 UTF-8 字节长度
+    # str 按 base64 解码后的二进制大小计算（容忍换行/空白），
+    # 无法解码时退回 UTF-8 字节长度
     try:
-        return len(b64decode(file_data, validate=True))
+        return len(b64decode("".join(file_data.split()), validate=True))
     except (binascii.Error, ValueError):
         return len(file_data.encode())
 
@@ -309,26 +310,45 @@ def _validate_file_type(file_type: int | None) -> None:
 
 
 def _validate_file_type_and_name(
-    file_type: int | None, file_name: str | None, *, is_group: bool = False
+    file_type: int | None,
+    file_name: str | None,
+    *,
+    is_group: bool = False,
+    required: bool = False,
+    require_extension: bool = False,
+    url: str | None = None,
 ) -> None:
+    if required:
+        if file_type is None:
+            raise ValueError("file_type 必填")
+        if not file_name:
+            raise ValueError("file_name 必填")
     _validate_file_type(file_type)
-    if file_type is None or file_type == 4 or not file_name:
+    if file_type is None or file_type == 4:
         return
-    suffix = Path(file_name).suffix.lower()
     allowed = (GROUP_FILE_TYPE_EXTENSIONS if is_group else FILE_TYPE_EXTENSIONS).get(
         file_type
     )
     if not allowed:
         return
     supported = "/".join(sorted(allowed))
-    if not suffix:
-        raise ValueError(
-            f"file_type={file_type} 的 file_name 必须带扩展名，支持：{supported}"
-        )
-    if suffix not in allowed:
-        raise ValueError(
-            f"file_type={file_type} 不支持 {suffix} 文件，支持：{supported}"
-        )
+    suffixes: list[str] = []
+    if file_name:
+        suffix = Path(file_name).suffix.lower()
+        if not suffix and require_extension:
+            raise ValueError(
+                f"file_type={file_type} 的 file_name 必须带扩展名，支持：{supported}"
+            )
+        suffixes.append(suffix)
+    if url:
+        url_suffix = Path(urlparse(url).path).suffix.lower()
+        if url_suffix:
+            suffixes.append(url_suffix)
+    for suffix in suffixes:
+        if suffix and suffix not in allowed:
+            raise ValueError(
+                f"file_type={file_type} 不支持 {suffix} 文件，支持：{supported}"
+            )
 
 
 def _validate_file_upload(
@@ -340,10 +360,16 @@ def _validate_file_upload(
     upload_id: str | None,
     is_group: bool = False,
 ) -> None:
-    _validate_file_type_and_name(file_type, file_name, is_group=is_group)
+    _validate_file_type(file_type)
     if upload_id is not None:
         if not file_name:
             raise ValueError("分片上传合并时 file_name 必填")
+        _validate_file_type_and_name(
+            file_type,
+            file_name,
+            is_group=is_group,
+            require_extension=True,
+        )
         return
     if url is not None:
         _validate_media_url(url)
@@ -357,6 +383,19 @@ def _validate_file_upload(
                 f"二进制直传 file_data 不能超过 {FILE_UPLOAD_DIRECT_LIMIT} 字节，"
                 "超过请使用 URL 或分片上传"
             )
+        _validate_file_type_and_name(
+            file_type,
+            file_name,
+            is_group=is_group,
+            require_extension=True,
+        )
+    else:
+        _validate_file_type_and_name(
+            file_type,
+            file_name,
+            is_group=is_group,
+            url=url,
+        )
 
 
 def _validate_int_range(value: Any, *, name: str, minimum: int, maximum: int) -> None:
@@ -3086,7 +3125,9 @@ class Bot(BaseBot):
         sha1: str,
         md5_10m: str,
     ) -> PostC2CFilesPrepareReturn:
-        _validate_file_type_and_name(file_type, file_name, is_group=False)
+        _validate_file_type_and_name(
+            file_type, file_name, is_group=False, required=True, require_extension=True
+        )
         if file_size > FILE_MAX_SIZE:
             raise ValueError(
                 f"文件不能超过 {FILE_MAX_SIZE} 字节，当前为 {file_size} 字节"
@@ -3532,7 +3573,9 @@ class Bot(BaseBot):
         sha1: str,
         md5_10m: str,
     ) -> PostGroupFilesPrepareReturn:
-        _validate_file_type_and_name(file_type, file_name, is_group=True)
+        _validate_file_type_and_name(
+            file_type, file_name, is_group=True, required=True, require_extension=True
+        )
         if file_size > FILE_MAX_SIZE:
             raise ValueError(
                 f"文件不能超过 {FILE_MAX_SIZE} 字节，当前为 {file_size} 字节"
