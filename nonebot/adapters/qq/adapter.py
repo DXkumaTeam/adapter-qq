@@ -424,6 +424,9 @@ class Adapter(BaseAdapter):
                         # hello
                         heartbeat_interval = await self._hello(bot, ws, state)
                         if heartbeat_interval is None:
+                            if permit is not None and limiter is not None:
+                                await limiter.release(permit)
+                                permit = None
                             await asyncio.sleep(RECONNECT_INTERVAL)
                             continue
 
@@ -435,6 +438,10 @@ class Adapter(BaseAdapter):
                             self._log_session_limit_exhausted()
                             return
                         if not result:
+                            # 鉴权失败未创建 Session，先释放配额再退避重连
+                            if permit is not None and limiter is not None:
+                                await limiter.release(permit)
+                                permit = None
                             await asyncio.sleep(RECONNECT_INTERVAL)
                             continue
 
@@ -532,7 +539,7 @@ class Adapter(BaseAdapter):
         permit: _SessionPermit | None = None,
     ) -> Literal[True, False] | None:
         """鉴权连接"""
-        owns_permit = False
+        owned_permit: _SessionPermit | None = None
         try:
             if not state.ready:
                 token = await bot._get_authorization_header()
@@ -553,7 +560,7 @@ class Adapter(BaseAdapter):
                 )
                 if limiter is not None and permit is None:
                     permit = await limiter.acquire()
-                    owns_permit = True
+                    owned_permit = permit
                     if permit is None:
                         return False
             else:
@@ -637,8 +644,8 @@ class Adapter(BaseAdapter):
 
             return True
         finally:
-            if owns_permit and permit is not None and limiter is not None:
-                await limiter.release(permit)
+            if owned_permit is not None and limiter is not None:
+                await limiter.release(owned_permit)
 
     async def _send_heartbeat(self, ws: WebSocket, state: _ConnectionState) -> None:
         payload = type_validate_python(Heartbeat, {"data": state.sequence})
