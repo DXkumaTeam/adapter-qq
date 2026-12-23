@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 from nonebot.compat import type_validate_python
 from nonebot.drivers import URL, Request, Timeout, WebSocket
 from nonebot.exception import WebSocketClosed
+from pydantic import ValidationError
 import pytest
 
 from nonebot.adapters.qq import Adapter
@@ -173,8 +174,24 @@ def fake_clock(monkeypatch):
     async def fake_sleep(delay):
         clock.advance(delay)
 
-    monkeypatch.setattr("nonebot.adapters.qq.adapter.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr("nonebot.adapters.qq.adapter._limiter_sleep", fake_sleep)
     return clock
+
+
+@pytest.fixture
+def blocking_sleep(monkeypatch, fake_clock):
+    """让 limiter 的 sleep 阻塞在事件上，并返回 (sleep_started, release_sleep)。"""
+    sleep_started = asyncio.Event()
+    release_sleep = asyncio.Event()
+
+    async def sleep(delay):
+        fake_clock.sleeps.append(delay)
+        sleep_started.set()
+        await release_sleep.wait()
+        fake_clock.now += delay
+
+    monkeypatch.setattr("nonebot.adapters.qq.adapter._limiter_sleep", sleep)
+    return sleep_started, release_sleep
 
 
 def _gateway_info(
@@ -183,7 +200,7 @@ def _gateway_info(
     shards: int = 2,
     max_concurrency: int = 1,
     total: int = 1000,
-    reset_after: int = 0,
+    reset_after: int | None = None,
 ) -> SimpleNamespace:
     return SimpleNamespace(
         url="wss://api.bot.qq.com/websocket",
@@ -509,17 +526,8 @@ async def test_run_bot_websocket_stops_when_session_start_limit_exhausted(
 
 
 @pytest.mark.asyncio
-async def test_session_start_limiter_throttles_batches(monkeypatch, fake_clock):
-    sleep_started = asyncio.Event()
-    release_sleep = asyncio.Event()
-
-    async def blocking_sleep(delay):
-        fake_clock.sleeps.append(delay)
-        sleep_started.set()
-        await release_sleep.wait()
-        fake_clock.now += delay
-
-    monkeypatch.setattr("nonebot.adapters.qq.adapter.asyncio.sleep", blocking_sleep)
+async def test_session_start_limiter_throttles_batches(fake_clock, blocking_sleep):
+    sleep_started, release_sleep = blocking_sleep
     limiter = _SessionStartLimiter(remaining=10, max_concurrency=2)
 
     assert await limiter.acquire()
@@ -552,7 +560,9 @@ async def test_session_start_limiter_expires_window_by_time(fake_clock):
 async def test_session_start_limiter_enforces_remaining():
     limiter = _SessionStartLimiter(remaining=1, max_concurrency=10)
 
-    assert await limiter.acquire()
+    permit = await limiter.acquire()
+    assert permit
+    limiter.consume(permit)
     assert not await limiter.acquire()
     assert limiter.remaining == 0
 
@@ -639,26 +649,65 @@ async def test_session_start_limiter_release_keeps_other_window_slot(fake_clock)
 
 
 @pytest.mark.asyncio
-async def test_session_start_limiter_release_not_blocked_by_waiter(
-    monkeypatch, fake_clock
+async def test_session_start_limiter_release_removes_exact_window_slot():
+    limiter = _SessionStartLimiter(remaining=10, max_concurrency=2)
+
+    permit_a = await limiter.acquire()
+    permit_b = await limiter.acquire()
+    assert permit_a
+    assert permit_b
+    await limiter.release(permit_a)
+    # 同窗口内仍占用一个槽位，只剩一个空位
+    assert await limiter.acquire()
+    assert limiter.remaining == 8
+    # 已释放的许可重复 release 不再多退配额
+    await limiter.release(permit_a)
+    assert limiter.remaining == 8
+
+
+@pytest.mark.asyncio
+async def test_session_start_limiter_release_after_reset_only_refunds_old_cycle(
+    fake_clock,
 ):
+    limiter = _SessionStartLimiter(
+        remaining=1, max_concurrency=10, total=2, reset_after_ms=1000
+    )
+    old_permit = await limiter.acquire()
+    assert old_permit
+    fake_clock.now = 1.0
+    new_permit = await limiter.acquire()
+    assert new_permit
+    assert limiter.remaining == 1
+
+    # 旧周期的许可在新周期失败时不归还新周期配额
+    await limiter.release(old_permit)
+    assert limiter.remaining == 1
+    await limiter.release(new_permit)
+    assert limiter.remaining == 2
+
+
+@pytest.mark.asyncio
+async def test_session_start_limiter_reset_after_zero_resets_immediately(fake_clock):
+    limiter = _SessionStartLimiter(
+        remaining=0, max_concurrency=1, total=2, reset_after_ms=0
+    )
+
+    assert limiter.planned_shards(2) == 2
+    assert await limiter.acquire()
+    assert limiter.remaining == 1
+    assert fake_clock.sleeps == []
+
+
+@pytest.mark.asyncio
+async def test_session_start_limiter_release_not_blocked_by_waiter(blocking_sleep):
     limiter = _SessionStartLimiter(remaining=5, max_concurrency=1)
     permit = await limiter.acquire()
-    sleep_started = asyncio.Event()
-    release_sleep = asyncio.Event()
-
-    async def blocking_sleep(delay):
-        sleep_started.set()
-        await release_sleep.wait()
-        fake_clock.now += delay
-
-    monkeypatch.setattr("nonebot.adapters.qq.adapter.asyncio.sleep", blocking_sleep)
+    sleep_started, _ = blocking_sleep
     waiter = asyncio.create_task(limiter.acquire())
     await asyncio.wait_for(sleep_started.wait(), timeout=1)
 
-    # release 不应被 waiter 的等待持锁阻塞
+    # release 不应被 waiter 的等待持锁阻塞，并应唤醒 waiter 立即获取
     await asyncio.wait_for(limiter.release(permit), timeout=0.1)
-    release_sleep.set()
     waiter_permit = await asyncio.wait_for(waiter, timeout=1)
 
     assert waiter_permit
@@ -666,30 +715,51 @@ async def test_session_start_limiter_release_not_blocked_by_waiter(
 
 
 @pytest.mark.asyncio
-async def test_wait_until_available_release_not_blocked_during_reset(
-    monkeypatch, fake_clock
-):
+async def test_session_start_limiter_acquire_waits_for_inflight_permit_release():
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    permit = await limiter.acquire()
+    assert permit
+    waiter = asyncio.create_task(limiter.acquire())
+    await asyncio.sleep(0)
+    assert not waiter.done()
+
+    await limiter.release(permit)
+
+    assert await asyncio.wait_for(waiter, timeout=1)
+    assert limiter.remaining == 0
+
+
+@pytest.mark.asyncio
+async def test_wait_until_available_release_wakes_during_reset(blocking_sleep):
     limiter = _SessionStartLimiter(
         remaining=1, max_concurrency=1, total=1, reset_after_ms=5000
     )
     permit = await limiter.acquire()
-    sleep_started = asyncio.Event()
-    release_sleep = asyncio.Event()
-
-    async def blocking_sleep(delay):
-        sleep_started.set()
-        await release_sleep.wait()
-        fake_clock.now += delay
-
-    monkeypatch.setattr("nonebot.adapters.qq.adapter.asyncio.sleep", blocking_sleep)
+    sleep_started, _ = blocking_sleep
     waiter = asyncio.create_task(limiter.wait_until_available())
     await asyncio.wait_for(sleep_started.wait(), timeout=1)
 
     await asyncio.wait_for(limiter.release(permit), timeout=0.1)
     assert limiter.remaining == 1
-    release_sleep.set()
-
+    # release 应唤醒等待重置的 waiter，而非等满 reset_after
     assert await asyncio.wait_for(waiter, timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_acquire_release_wakes_during_reset(blocking_sleep):
+    limiter = _SessionStartLimiter(
+        remaining=1, max_concurrency=1, total=1, reset_after_ms=5000
+    )
+    permit = await limiter.acquire()
+    sleep_started, _ = blocking_sleep
+    waiter = asyncio.create_task(limiter.acquire())
+    await asyncio.wait_for(sleep_started.wait(), timeout=1)
+
+    await asyncio.wait_for(limiter.release(permit), timeout=0.1)
+    waiter_permit = await asyncio.wait_for(waiter, timeout=1)
+
+    assert waiter_permit
+    assert limiter.remaining == 0
 
 
 @pytest.mark.asyncio
@@ -732,10 +802,17 @@ async def test_identify_receive_error_rolls_back_session_quota():
 
 
 @pytest.mark.asyncio
-async def test_forward_ws_retries_identify_after_failure(monkeypatch):
+@pytest.mark.parametrize(
+    "failure",
+    [
+        json.dumps({"op": 9}),
+        WebSocketClosed(4006),
+    ],
+)
+async def test_forward_ws_retries_identify_after_failure(monkeypatch, failure):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
     hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
-    first_ws = ScriptedWebSocket([hello, json.dumps({"op": 9})])
+    first_ws = ScriptedWebSocket([hello, failure])
     second_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     sockets = [first_ws, second_ws]
     adapter = _make_adapter(lambda: sockets.pop(0))
@@ -749,6 +826,68 @@ async def test_forward_ws_retries_identify_after_failure(monkeypatch):
 
     assert not sockets
     assert second_ws.sent[0]["op"] == 2
+    assert limiter.remaining == 0
+
+
+@pytest.mark.asyncio
+async def test_forward_ws_other_shard_connects_after_failed_identify_releases(
+    monkeypatch,
+):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    failing_ws = ScriptedWebSocket([hello, json.dumps({"op": 9})])
+    ready_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
+    sockets = [failing_ws, ready_ws]
+    adapter = _make_adapter(lambda: sockets.pop(0))
+    bot = _make_bot(adapter)
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+
+    async def run_shard(shard: int) -> None:
+        state = _ConnectionState(shard=(shard, 2), single_connection=False)
+        await adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter)
+
+    await asyncio.wait_for(
+        asyncio.gather(run_shard(0), run_shard(1)),
+        timeout=1,
+    )
+
+    # 第一个分片占配额后 Identify 失败并 release，第二个分片被唤醒并成功建连
+    assert not sockets
+    assert failing_ws.sent[0]["op"] == 2
+    assert ready_ws.sent[0]["op"] == 2
+    assert limiter.remaining == 0
+
+
+@pytest.mark.asyncio
+async def test_ready_parse_failure_keeps_consumed_quota():
+    adapter = _make_adapter(lambda: None)
+    bot = _make_bot(adapter)
+    state = _ConnectionState(shard=(0, 1), single_connection=True)
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    ws = ScriptedWebSocket([json.dumps({"op": 0, "s": 1, "t": "READY", "d": {}})])
+
+    with pytest.raises(ValidationError):
+        await adapter._authenticate(bot, ws, state, limiter=limiter)  # type: ignore[arg-type]
+
+    # 服务端已下发 READY 创建 Session，本地解析失败不回滚配额
+    assert limiter.remaining == 0
+
+
+@pytest.mark.asyncio
+async def test_ready_on_ready_error_keeps_consumed_quota():
+    def raise_on_ready(_event):
+        raise RuntimeError("on_ready")
+
+    adapter = _make_adapter(lambda: None)
+    bot = _make_bot(adapter)
+    bot.on_ready = raise_on_ready  # type: ignore[method-assign]
+    state = _ConnectionState(shard=(0, 1), single_connection=True)
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    ws = ScriptedWebSocket([READY_PAYLOAD])
+
+    with pytest.raises(RuntimeError, match="on_ready"):
+        await adapter._authenticate(bot, ws, state, limiter=limiter)  # type: ignore[arg-type]
+
     assert limiter.remaining == 0
 
 
@@ -866,6 +1005,112 @@ async def test_run_bot_websocket_waits_reset_after_when_remaining_zero(
 
     assert ws.sent[0]["op"] == 2
     assert fake_clock.sleeps == [5.0]
+
+
+@pytest.mark.asyncio
+async def test_run_bot_websocket_manual_shard_waits_reset_after(
+    monkeypatch, fake_clock
+):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
+    adapter = _make_adapter(lambda: ws)
+    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
+        qq_custom_gateway_url=None
+    )
+    monkeypatch.setattr(
+        Bot,
+        "shard_url_get",
+        AsyncMock(
+            return_value=_gateway_info(
+                remaining=0, shards=2, max_concurrency=1, total=1, reset_after=5000
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
+    )
+    bot_info = type_validate_python(
+        BotInfo, {"id": "BOT", "secret": "SECRET", "shard": [1, 2]}
+    )
+
+    await adapter.run_bot_websocket(bot_info)
+    assert len(adapter.tasks) == 1
+    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
+
+    assert ws.sent[0]["d"]["shard"] == [1, 2]
+    assert fake_clock.sleeps == [5.0]
+
+
+@pytest.mark.asyncio
+async def test_run_bot_websocket_shards_share_reset_after_wait(monkeypatch, fake_clock):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    all_sockets = [
+        ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
+        for _ in range(2)
+    ]
+    pending_sockets = list(all_sockets)
+    adapter = _make_adapter(lambda: pending_sockets.pop(0))
+    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
+        qq_custom_gateway_url=None
+    )
+    monkeypatch.setattr(
+        Bot,
+        "shard_url_get",
+        AsyncMock(
+            return_value=_gateway_info(
+                remaining=0, shards=2, max_concurrency=2, total=2, reset_after=5000
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
+    )
+    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
+
+    await adapter.run_bot_websocket(bot_info)
+    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
+
+    assert not pending_sockets
+    assert sorted(sock.sent[0]["d"]["shard"] for sock in all_sockets) == [
+        [0, 2],
+        [1, 2],
+    ]
+    # 两个分片各自等待到 reset_after 后均被重置
+    assert fake_clock.sleeps == [5.0, 5.0]
+
+
+@pytest.mark.asyncio
+async def test_run_bot_websocket_reset_after_zero_starts_immediately(
+    monkeypatch, fake_clock
+):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    hello = json.dumps({"op": 10, "d": {"heartbeat_interval": 30000}})
+    ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
+    adapter = _make_adapter(lambda: ws)
+    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
+        qq_custom_gateway_url=None
+    )
+    monkeypatch.setattr(
+        Bot,
+        "shard_url_get",
+        AsyncMock(
+            return_value=_gateway_info(
+                remaining=0, shards=1, max_concurrency=1, total=1, reset_after=0
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
+    )
+    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
+
+    await adapter.run_bot_websocket(bot_info)
+    await asyncio.wait_for(asyncio.gather(*list(adapter.tasks)), timeout=1)
+
+    assert ws.sent[0]["op"] == 2
+    assert fake_clock.sleeps == []
 
 
 @pytest.mark.asyncio

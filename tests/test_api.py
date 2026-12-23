@@ -1260,22 +1260,46 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
             file_type=1,
             url="https://example.com/a.gif",
         )
-    # 显式 file_name 合法时不因 URL 路径后缀而误拒
-    await bot.post_c2c_files(
-        openid="USER",
-        file_type=1,
-        url="https://example.com/a.gif",
-        file_name="image",
-    )
-    assert adapter.requests[-1].json["file_name"] == "image"
-    # 二进制上传同时带 url 时校验 url 路径后缀
+    # URL 上传也校验 URL 路径后缀，即使同时给了无扩展名的 file_name
     with pytest.raises(ValueError, match="不支持"):
         await bot.post_c2c_files(
             openid="USER",
             file_type=1,
-            file_data=b"data",
-            file_name="a.png",
             url="https://example.com/a.gif",
+            file_name="image",
+        )
+    # 二进制上传以 file_data/file_name 为准，不因并存 url 后缀被拒
+    await bot.post_c2c_files(
+        openid="USER",
+        file_type=1,
+        file_data=b"data",
+        file_name="a.png",
+        url="https://example.com/a.gif",
+    )
+    assert adapter.requests[-1].json["file_name"] == "a.png"
+    # 群聊同样按上传方式校验后缀
+    with pytest.raises(ValueError, match="不支持"):
+        await bot.post_group_files(
+            group_openid="GROUP",
+            file_type=1,
+            url="https://example.com/a.gif",
+            file_name="image",
+        )
+    await bot.post_group_files(
+        group_openid="GROUP",
+        file_type=1,
+        file_data=b"data",
+        file_name="a.png",
+        url="https://example.com/a.gif",
+    )
+    assert adapter.requests[-1].json["file_name"] == "a.png"
+    # URL 上传时可选 file_name 若带后缀也要受支持
+    with pytest.raises(ValueError, match="不支持"):
+        await bot.post_c2c_files(
+            openid="USER",
+            file_type=1,
+            url="https://example.com/download",
+            file_name="image.gif",
         )
     # URL 上传的 file_name 可省略；可选 file_name 无后缀时不额外拦截
     await bot.post_c2c_files(
