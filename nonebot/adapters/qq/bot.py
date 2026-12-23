@@ -1,5 +1,6 @@
 import asyncio
-from base64 import b64encode
+from base64 import b64decode, b64encode
+import binascii
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
@@ -58,6 +59,7 @@ from .exception import (
     RateLimitException,
     UnauthorizedException,
     get_trace_id,
+    parse_json_body_with_error,
 )
 from .message import Message, MessageSegment
 from .models import (
@@ -178,8 +180,8 @@ DEFAULT_FILENAMES = {
     2: "video.mp4",
     3: "audio.silk",
 }
-# 文档：图片支持 png/jpg，视频支持 mp4，语音单聊支持 silk、群聊支持 silk/mp3/wav；
-# 文件类型 4 不限制扩展名
+# 文档：图片支持 png/jpg（兼容 .jpeg 别名），视频支持 mp4，语音单聊支持 silk、
+# 群聊支持 silk/mp3/wav；文件类型 4 不限制扩展名
 FILE_TYPE_EXTENSIONS: dict[int, frozenset[str]] = {
     1: frozenset({".png", ".jpg", ".jpeg"}),
     2: frozenset({".mp4"}),
@@ -263,9 +265,6 @@ def _str_or_none(value: Any) -> str | None:
     return str(value) if value is not None else None
 
 
-_BODY_UNSET: Any = object()
-
-
 def _validate_media_url(url: str) -> None:
     if urlparse(url).scheme not in ("http", "https"):
         raise ValueError("媒体 url 必须为 http/https 地址")
@@ -291,7 +290,45 @@ def _default_file_name(
 
 
 def _file_data_size(file_data: bytes | str) -> int:
-    return len(file_data.encode()) if isinstance(file_data, str) else len(file_data)
+    if isinstance(file_data, bytes):
+        return len(file_data)
+    # str 按 base64 解码后的二进制大小计算，无法解码时退回 UTF-8 字节长度
+    try:
+        return len(b64decode(file_data, validate=True))
+    except (binascii.Error, ValueError):
+        return len(file_data.encode())
+
+
+def _validate_file_type(file_type: int | None) -> None:
+    if file_type is not None and (
+        isinstance(file_type, bool)
+        or not isinstance(file_type, int)
+        or file_type not in (1, 2, 3, 4)
+    ):
+        raise ValueError("file_type 必须为 1-4 的整数")
+
+
+def _validate_file_type_and_name(
+    file_type: int | None, file_name: str | None, *, is_group: bool = False
+) -> None:
+    _validate_file_type(file_type)
+    if file_type is None or file_type == 4 or not file_name:
+        return
+    suffix = Path(file_name).suffix.lower()
+    allowed = (GROUP_FILE_TYPE_EXTENSIONS if is_group else FILE_TYPE_EXTENSIONS).get(
+        file_type
+    )
+    if not allowed:
+        return
+    supported = "/".join(sorted(allowed))
+    if not suffix:
+        raise ValueError(
+            f"file_type={file_type} 的 file_name 必须带扩展名，支持：{supported}"
+        )
+    if suffix not in allowed:
+        raise ValueError(
+            f"file_type={file_type} 不支持 {suffix} 文件，支持：{supported}"
+        )
 
 
 def _validate_file_upload(
@@ -303,37 +340,22 @@ def _validate_file_upload(
     upload_id: str | None,
     is_group: bool = False,
 ) -> None:
-    if file_type is not None and (
-        isinstance(file_type, bool)
-        or not isinstance(file_type, int)
-        or file_type not in (1, 2, 3, 4)
-    ):
-        raise ValueError("file_type 必须为 1-4 的整数")
-    if url is not None:
-        _validate_media_url(url)
+    _validate_file_type_and_name(file_type, file_name, is_group=is_group)
     if upload_id is not None:
         if not file_name:
             raise ValueError("分片上传合并时 file_name 必填")
-    else:
-        if file_data is None and url is None:
-            raise ValueError("必须提供 url、file_data 或 upload_id 之一")
-        if file_data is not None:
-            if not file_name:
-                raise ValueError("二进制上传时 file_name 必填")
-            if _file_data_size(file_data) > FILE_UPLOAD_DIRECT_LIMIT:
-                raise ValueError(
-                    f"二进制直传 file_data 不能超过 {FILE_UPLOAD_DIRECT_LIMIT} 字节，"
-                    "超过请使用 URL 或分片上传"
-                )
-    if file_type is not None and file_type != 4 and file_name:
-        suffix = Path(file_name).suffix.lower()
-        allowed = (
-            GROUP_FILE_TYPE_EXTENSIONS if is_group else FILE_TYPE_EXTENSIONS
-        ).get(file_type)
-        if suffix and allowed and suffix not in allowed:
+        return
+    if url is not None:
+        _validate_media_url(url)
+    if file_data is None and url is None:
+        raise ValueError("必须提供 url、file_data 或 upload_id 之一")
+    if file_data is not None:
+        if not file_name:
+            raise ValueError("二进制上传时 file_name 必填")
+        if _file_data_size(file_data) > FILE_UPLOAD_DIRECT_LIMIT:
             raise ValueError(
-                f"file_type={file_type} 不支持 {suffix} 文件，"
-                f"支持：{'/'.join(sorted(allowed))}"
+                f"二进制直传 file_data 不能超过 {FILE_UPLOAD_DIRECT_LIMIT} 字节，"
+                "超过请使用 URL 或分片上传"
             )
 
 
@@ -1472,26 +1494,13 @@ class Bot(BaseBot):
             return None
         return message_audit.get("audit_id") or None
 
-    def _handle_audit(self, response: Response, body: Any = _BODY_UNSET) -> None:
+    def _handle_audit(self, response: Response, body: Any) -> None:
         if 200 <= response.status_code <= 202:
-            if body is _BODY_UNSET:
-                if not response.content:
-                    return
-                try:
-                    body = json.loads(response.content)
-                except Exception:
-                    return
             if audit_id := self._audit_id_from_body(body):
                 raise AuditException(audit_id)
 
     def _handle_response(self, response: Response) -> Any:
-        parsed: Any = None
-        parse_error: Exception | None = None
-        if response.content:
-            try:
-                parsed = json.loads(response.content)
-            except Exception as e:
-                parse_error = e
+        parsed, parse_error = parse_json_body_with_error(response.content)
 
         if trace_id := get_trace_id(response, parsed):
             log(
@@ -3077,6 +3086,7 @@ class Bot(BaseBot):
         sha1: str,
         md5_10m: str,
     ) -> PostC2CFilesPrepareReturn:
+        _validate_file_type_and_name(file_type, file_name, is_group=False)
         if file_size > FILE_MAX_SIZE:
             raise ValueError(
                 f"文件不能超过 {FILE_MAX_SIZE} 字节，当前为 {file_size} 字节"
@@ -3522,6 +3532,7 @@ class Bot(BaseBot):
         sha1: str,
         md5_10m: str,
     ) -> PostGroupFilesPrepareReturn:
+        _validate_file_type_and_name(file_type, file_name, is_group=True)
         if file_size > FILE_MAX_SIZE:
             raise ValueError(
                 f"文件不能超过 {FILE_MAX_SIZE} 字节，当前为 {file_size} 字节"

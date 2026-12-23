@@ -3,6 +3,7 @@ import binascii
 from dataclasses import dataclass
 import json
 import sys
+import time
 from typing import Any, Literal, cast
 from typing_extensions import override
 
@@ -81,28 +82,33 @@ class _ConnectionState:
 
 
 class _SessionStartLimiter:
-    """限制 WebSocket Session 创建：每 5 秒最多 max_concurrency 个，
-    且不超过剩余会话数。"""
+    """限制新建 WebSocket Session：5 秒滑动窗口内最多 max_concurrency 个，
+    且不超过 remaining。仅 Identify 新建 Session 时消耗配额。"""
 
     def __init__(self, remaining: int, max_concurrency: int):
         self.remaining = max(remaining, 0)
         self.max_concurrency = max(max_concurrency, 1)
         self._lock = asyncio.Lock()
-        self._window_count = 0
+        self._starts: list[float] = []
 
-    async def acquire(self, *, new_session: bool) -> bool:
-        """获取一次建连许可；new_session 时消耗一次 remaining。"""
+    async def acquire(self) -> bool:
+        """获取一次新建 Session 许可；remaining 不足时返回 False。"""
         async with self._lock:
             while True:
-                if new_session and self.remaining <= 0:
+                if self.remaining <= 0:
                     return False
-                if self._window_count < self.max_concurrency:
-                    if new_session:
-                        self.remaining -= 1
-                    self._window_count += 1
+                now = time.monotonic()
+                self._starts = [
+                    start
+                    for start in self._starts
+                    if now - start < SESSION_START_WINDOW_SECONDS
+                ]
+                if len(self._starts) < self.max_concurrency:
+                    self._starts.append(now)
+                    self.remaining -= 1
                     return True
-                self._window_count = 0
-                await asyncio.sleep(SESSION_START_WINDOW_SECONDS)
+                delay = SESSION_START_WINDOW_SECONDS - (now - self._starts[0])
+                await asyncio.sleep(max(delay, 0))
 
 
 class Adapter(BaseAdapter):
@@ -270,9 +276,9 @@ class Adapter(BaseAdapter):
         heartbeat_task: "asyncio.Task | None" = None
 
         while True:
-            if limiter is not None and not await limiter.acquire(
-                new_session=not state.ready
-            ):
+            # Resume 不新建 Session，不占用 remaining；新建 Session 在发送
+            # Identify 前由 limiter.acquire() 校验并扣减
+            if not state.ready and limiter is not None and limiter.remaining <= 0:
                 log(
                     "ERROR",
                     "<r><bg #f8bbd0>Failed to reconnect to QQ because of "
@@ -297,7 +303,11 @@ class Adapter(BaseAdapter):
                             continue
 
                         # identify/resume
-                        result = await self._authenticate(bot, ws, state)
+                        result = await self._authenticate(
+                            bot, ws, state, limiter=limiter
+                        )
+                        if result is False:
+                            return
                         if not result:
                             await asyncio.sleep(RECONNECT_INTERVAL)
                             continue
@@ -389,9 +399,17 @@ class Adapter(BaseAdapter):
         bot: Bot,
         ws: WebSocket,
         state: _ConnectionState,
-    ) -> Literal[True] | None:
+        limiter: _SessionStartLimiter | None = None,
+    ) -> Literal[True, False] | None:
         """鉴权连接"""
         if not state.ready:
+            if limiter is not None and not await limiter.acquire():
+                log(
+                    "ERROR",
+                    "<r><bg #f8bbd0>Failed to create session because of "
+                    "session start limit.</bg #f8bbd0></r>",
+                )
+                return False
             payload = type_validate_python(
                 Identify,
                 {

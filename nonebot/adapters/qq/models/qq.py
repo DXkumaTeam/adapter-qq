@@ -199,7 +199,7 @@ class PostC2CFilesReturn(BaseModel):
     raw_url: str | None = None
 
 
-class _BlockSizeNormalizer(BaseModel):
+class _BlockSizeBase(BaseModel):
     block_size: str | None = None
 
     @field_validator("block_size", mode="before")
@@ -208,7 +208,7 @@ class _BlockSizeNormalizer(BaseModel):
         return str(v) if isinstance(v, int) and not isinstance(v, bool) else v
 
 
-class UploadPartItem(_BlockSizeNormalizer):
+class UploadPartItem(_BlockSizeBase):
     index: int
     presigned_url: str
 
@@ -250,7 +250,7 @@ class MediaImageListReturn(BaseModel):
     total: int | None = None
 
 
-class _UploadPrepareReturn(_BlockSizeNormalizer):
+class _UploadPrepareReturn(_BlockSizeBase):
     upload_id: str
     block_size: str
     parts: list[UploadPartItem]

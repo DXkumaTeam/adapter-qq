@@ -13,18 +13,29 @@ from .store import audit_result
 _BODY_UNSET: Any = object()
 
 
+def parse_json_body_with_error(
+    content: str | bytes | None,
+) -> tuple[Any, Exception | None]:
+    """解析响应体 JSON，返回 (数据, 解析错误)。"""
+    if not content:
+        return None, None
+    try:
+        return json.loads(content), None
+    except Exception as e:
+        return None, e
+
+
+def parse_json_body(content: str | bytes | None) -> Any:
+    return parse_json_body_with_error(content)[0]
+
+
 def get_trace_id(response: Response, body: Any = _BODY_UNSET) -> str | None:
     """优先读取响应头 X-Tps-trace-ID，缺失时回退到响应体 trace_id。"""
     trace_id = response.headers.get("X-Tps-trace-ID")
     if trace_id:
         return str(trace_id)
     if body is _BODY_UNSET:
-        if not response.content:
-            return None
-        try:
-            body = json.loads(response.content)
-        except Exception:
-            return None
+        body = parse_json_body(response.content)
     if not isinstance(body, dict):
         return None
     body_trace_id = body.get("trace_id")
@@ -47,17 +58,13 @@ class ActionFailed(BaseActionFailed, QQAdapterException):
         self.response = response
 
         self.body: dict | None = None
+        parsed: Any
         if body is not _BODY_UNSET:
-            if isinstance(body, dict):
-                self.body = body
-        elif response.content:
-            try:
-                parsed = json.loads(response.content)
-            except Exception:
-                pass
-            else:
-                if isinstance(parsed, dict):
-                    self.body = parsed
+            parsed = body
+        else:
+            parsed = parse_json_body(response.content)
+        if isinstance(parsed, dict):
+            self.body = parsed
 
     @property
     def status_code(self) -> int:
