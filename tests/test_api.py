@@ -1,3 +1,4 @@
+from base64 import b64encode
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -1197,6 +1198,10 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
         await bot.post_c2c_files(
             openid="USER", file_type=3, file_data=b"data", file_name="a.mp3"
         )
+    with pytest.raises(ValueError, match="扩展名"):
+        await bot.post_c2c_files(
+            openid="USER", file_type=1, file_data=b"data", file_name="image"
+        )
     with pytest.raises(ValueError, match="必须提供"):
         await bot.post_c2c_files(openid="USER", file_type=1)
     with pytest.raises(ValueError, match="file_name"):
@@ -1222,6 +1227,73 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
         file_name="a.mp3",
     )
     assert adapter.requests[-1].json["file_name"] == "a.mp3"
+    await bot.post_c2c_files(
+        openid="USER",
+        file_type=1,
+        upload_id="UPLOAD",
+        file_name="a.png",
+        url="",
+    )
+    assert adapter.requests[-1].json["upload_id"] == "UPLOAD"
+    await bot.post_group_files(group_openid="GROUP", url="https://example.com/a.png")
+    assert "file_type" not in adapter.requests[-1].json
+    await bot.post_c2c_files(
+        openid="USER", file_type=4, url="https://example.com/a.anything"
+    )
+    assert adapter.requests[-1].json["file_type"] == 4
+    # str 按 base64 解码后的二进制大小校验，编码后长度超过 5M 仍应通过
+    encoded = b64encode(b"x" * 4_000_000).decode()
+    assert len(encoded) > 5_000_000
+    await bot.post_c2c_files(
+        openid="USER", file_type=1, file_data=encoded, file_name="a.png"
+    )
+    assert adapter.requests[-1].json["file_data"] == encoded
+
+
+@pytest.mark.asyncio
+async def test_upload_prepare_validates_file_type_and_extension():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="file_type"):
+        await bot.post_c2c_upload_prepare(
+            openid="USER",
+            file_type=5,
+            file_name="a.png",
+            file_size=1,
+            md5="m",
+            sha1="s",
+            md5_10m="m",
+        )
+    with pytest.raises(ValueError, match="不支持"):
+        await bot.post_c2c_upload_prepare(
+            openid="USER",
+            file_type=1,
+            file_name="a.mp4",
+            file_size=1,
+            md5="m",
+            sha1="s",
+            md5_10m="m",
+        )
+    with pytest.raises(ValueError, match="扩展名"):
+        await bot.post_group_upload_prepare(
+            group_openid="GROUP",
+            file_type=3,
+            file_name="audio",
+            file_size=1,
+            md5="m",
+            sha1="s",
+            md5_10m="m",
+        )
+    with pytest.raises(ValueError, match="不支持"):
+        await bot.post_group_upload_prepare(
+            group_openid="GROUP",
+            file_type=3,
+            file_name="a.ogg",
+            file_size=1,
+            md5="m",
+            sha1="s",
+            md5_10m="m",
+        )
 
 
 @pytest.mark.asyncio
@@ -1460,6 +1532,23 @@ def test_handle_response_logs_body_trace_id(monkeypatch):
 
     assert bot._handle_response(Response(200, content=json.dumps(body))) == body
     assert any(level == "TRACE" and "BODY" in str(message) for level, message in logs)
+
+
+def test_handle_response_parses_body_once(monkeypatch):
+    bot, _ = create_bot()
+    content = json.dumps({"id": "x"})
+    calls = 0
+    real_loads = json.loads
+
+    def counting_loads(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_loads(*args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", counting_loads)
+
+    assert bot._handle_response(Response(200, content=content)) == {"id": "x"}
+    assert calls == 1
 
 
 @pytest.mark.asyncio
@@ -2153,7 +2242,9 @@ def test_api_permission_auth_status_is_int():
 def test_handle_audit_accepts_null_data():
     bot, _ = create_bot()
 
-    bot._handle_audit(Response(200, content='{"data": null}'))
+    assert bot._handle_response(Response(200, content='{"data": null}')) == {
+        "data": None
+    }
 
 
 @pytest.mark.asyncio
