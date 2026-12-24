@@ -165,8 +165,8 @@ class ScriptedAdapter(Adapter):
             self.lifecycle.append(("close", ws))
 
 
-def _make_adapter(ws_factory) -> ScriptedAdapter:
-    return ScriptedAdapter(ws_factory)
+def _single_session_limiter() -> _SessionStartLimiter:
+    return _SessionStartLimiter(remaining=1, max_concurrency=1)
 
 
 def _spy_release_after_close(
@@ -293,7 +293,7 @@ async def _run_bot_websocket(
     shard: list[int] | None = None,
 ) -> tuple[Adapter, list[asyncio.Task]]:
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
-    adapter = _make_adapter(ws_factory)
+    adapter = ScriptedAdapter(ws_factory)
     adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
         qq_custom_gateway_url=None
     )
@@ -317,7 +317,7 @@ async def _run_bot_websocket(
 
 @pytest.mark.asyncio
 async def test_sharded_connection_identifies_even_if_bot_ready():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     # 模拟 shard 0 已 READY，共享的 bot 处于 ready 状态
     bot.on_ready(
@@ -343,7 +343,7 @@ async def test_sharded_connection_identifies_even_if_bot_ready():
 
 @pytest.mark.asyncio
 async def test_connection_resume_uses_its_own_state():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     state = _ConnectionState(
         session_id="SESSION_1",
@@ -371,7 +371,7 @@ async def test_fatal_close_code_stops_reconnecting(monkeypatch):
             WebSocketClosed(4914),
         ]
     )
-    adapter = _make_adapter(lambda: ws)
+    adapter = ScriptedAdapter(lambda: ws)
     bot = _make_bot(adapter)
 
     await _run_forward_ws(
@@ -402,7 +402,7 @@ async def test_non_resumable_close_resets_state(monkeypatch, close_code):
         ]
     )
     sockets = [first_ws, second_ws]
-    adapter = _make_adapter(lambda: sockets.pop(0))
+    adapter = ScriptedAdapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(1, 2), single_connection=True)
 
@@ -427,7 +427,7 @@ async def test_resumable_close_reconnects_with_resume(monkeypatch, close_code):
     )
     second_ws = ScriptedWebSocket([hello, WebSocketClosed(4915)])
     sockets = [first_ws, second_ws]
-    adapter = _make_adapter(lambda: sockets.pop(0))
+    adapter = ScriptedAdapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
 
     await _run_forward_ws(
@@ -449,7 +449,7 @@ async def test_multi_shard_forward_ws_identifies_each_shard(monkeypatch):
     ws_a = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     ws_b = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     sockets = [ws_a, ws_b]
-    adapter = _make_adapter(lambda: sockets.pop(0))
+    adapter = ScriptedAdapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
     states = [
         _ConnectionState(shard=(0, 2), single_connection=False),
@@ -475,7 +475,7 @@ async def test_multi_shard_forward_ws_identifies_each_shard(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_heartbeat_uses_own_state_and_sends_null_sequence():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     ws_a = ScriptedWebSocket([])
     ws_b = ScriptedWebSocket([])
     state_a = _ConnectionState(
@@ -503,7 +503,7 @@ async def test_manual_shard_single_connection_disconnects_on_fatal_close(monkeyp
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
     hello = HELLO_PAYLOAD
     ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
-    adapter = _make_adapter(lambda: ws)
+    adapter = ScriptedAdapter(lambda: ws)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(1, 2), single_connection=True)
 
@@ -514,7 +514,7 @@ async def test_manual_shard_single_connection_disconnects_on_fatal_close(monkeyp
 
 @pytest.mark.asyncio
 async def test_loop_replies_to_server_heartbeat():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     state = _ConnectionState(
         session_id="SESSION_1",
@@ -542,7 +542,7 @@ def test_dispatch_sequence_excluded_from_serialization():
 
 @pytest.mark.asyncio
 async def test_data_to_payload_updates_sequence_for_non_dispatch():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     state = _ConnectionState(
         session_id="SESSION_1",
@@ -565,7 +565,7 @@ async def test_data_to_payload_updates_sequence_for_non_dispatch():
 
 @pytest.mark.asyncio
 async def test_manual_shard_invalid_session_resets_bot():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     bot.on_ready(
         type_validate_python(
@@ -674,7 +674,7 @@ async def test_forward_ws_stops_when_remaining_exhausted_on_reconnect(monkeypatc
         calls += 1
         return sockets.pop(0)
 
-    adapter = _make_adapter(factory)
+    adapter = ScriptedAdapter(factory)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
     limiter = _SessionStartLimiter(remaining=1, max_concurrency=10)
@@ -693,7 +693,7 @@ async def test_forward_ws_resume_does_not_consume_remaining(monkeypatch):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
     hello = HELLO_PAYLOAD
     ws = ScriptedWebSocket([hello, WebSocketClosed(4915)])
-    adapter = _make_adapter(lambda: ws)
+    adapter = ScriptedAdapter(lambda: ws)
     bot = _make_bot(adapter)
     state = _ConnectionState(
         session_id="SESSION_1",
@@ -701,7 +701,7 @@ async def test_forward_ws_resume_does_not_consume_remaining(monkeypatch):
         shard=(0, 1),
         single_connection=True,
     )
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
 
     await asyncio.wait_for(
         adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter), timeout=1
@@ -722,7 +722,7 @@ async def test_forward_ws_resumes_after_loop_error(monkeypatch):
     )
     second_ws = ScriptedWebSocket([HELLO_PAYLOAD, WebSocketClosed(4915)])
     sockets = [first_ws, second_ws]
-    adapter = _make_adapter(lambda: sockets.pop(0))
+    adapter = ScriptedAdapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
 
@@ -857,7 +857,7 @@ async def test_session_start_limiter_release_not_blocked_by_waiter(blocking_slee
 
 @pytest.mark.asyncio
 async def test_session_start_limiter_acquire_waits_for_inflight_permit_release():
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     permit = await limiter.acquire()
     assert permit
     waiter = asyncio.create_task(limiter.acquire())
@@ -872,7 +872,7 @@ async def test_session_start_limiter_acquire_waits_for_inflight_permit_release()
 
 @pytest.mark.asyncio
 async def test_session_start_limiter_consume_unblocks_pending_waiter():
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     permit = await limiter.acquire()
     assert permit
     waiter = asyncio.create_task(limiter.acquire())
@@ -911,10 +911,10 @@ async def test_acquire_release_wakes_during_reset(blocking_sleep):
     ],
 )
 async def test_identify_failure_rolls_back_session_quota(reply):
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     ws = ScriptedWebSocket([reply])
 
     result = await adapter._authenticate(bot, ws, state, limiter=limiter)  # type: ignore[arg-type]
@@ -928,10 +928,10 @@ async def test_identify_failure_rolls_back_session_quota(reply):
 
 @pytest.mark.asyncio
 async def test_identify_receive_error_rolls_back_session_quota():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     ws = ScriptedWebSocket([WebSocketClosed(4006)])
 
     with pytest.raises(WebSocketClosed):
@@ -942,10 +942,10 @@ async def test_identify_receive_error_rolls_back_session_quota():
 
 @pytest.mark.asyncio
 async def test_authenticate_does_not_release_caller_permit():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     permit = await limiter.acquire()
     assert permit
     ws = ScriptedWebSocket([json.dumps({"op": 9})])
@@ -963,10 +963,10 @@ async def test_authenticate_does_not_release_caller_permit():
 
 @pytest.mark.asyncio
 async def test_authenticate_consumes_caller_permit_on_ready():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     permit = await limiter.acquire()
     assert permit
     ws = ScriptedWebSocket([READY_PAYLOAD])
@@ -984,7 +984,7 @@ async def test_authenticate_consumes_caller_permit_on_ready():
 
 @pytest.mark.asyncio
 async def test_authenticate_returns_false_without_quota():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
     limiter = _SessionStartLimiter(
@@ -1007,10 +1007,10 @@ async def test_forward_ws_stops_on_authenticate_false(monkeypatch):
         calls += 1
         return ws
 
-    adapter = _make_adapter(factory)
+    adapter = ScriptedAdapter(factory)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     loop = AsyncMock()
     heartbeat = AsyncMock()
     monkeypatch.setattr(adapter, "_authenticate", AsyncMock(return_value=False))
@@ -1043,10 +1043,10 @@ async def test_forward_ws_retries_identify_after_failure(monkeypatch, failure):
     first_ws = ScriptedWebSocket([hello, failure])
     second_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     sockets = [first_ws, second_ws]
-    adapter = _make_adapter(lambda: sockets.pop(0))
+    adapter = ScriptedAdapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
 
     await asyncio.wait_for(
         adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter), timeout=1
@@ -1092,10 +1092,10 @@ async def test_forward_ws_retries_identify_after_failure(monkeypatch, failure):
 async def test_forward_ws_releases_quota_before_reconnect_backoff(monkeypatch, make_ws):
     ws = make_ws()
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 5)
-    adapter = _make_adapter(lambda: ws)
+    adapter = ScriptedAdapter(lambda: ws)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     release_saw_closed = _spy_release_after_close(monkeypatch, adapter, limiter, ws)
     task = asyncio.create_task(
         adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter)
@@ -1133,10 +1133,10 @@ async def test_forward_ws_stops_on_fatal_close_and_releases_permit(
     monkeypatch, responses, expected_ops
 ):
     ws = ScriptedWebSocket(responses)
-    adapter = _make_adapter(lambda: ws)
+    adapter = ScriptedAdapter(lambda: ws)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     release_saw_closed = _spy_release_after_close(monkeypatch, adapter, limiter, ws)
 
     await asyncio.wait_for(
@@ -1155,11 +1155,11 @@ async def test_forward_ws_stops_on_fatal_close_and_releases_permit(
 async def test_forward_ws_releases_after_close_on_token_failure(monkeypatch):
     ws = ScriptedWebSocket([HELLO_PAYLOAD])
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 5)
-    adapter = _make_adapter(lambda: ws)
+    adapter = ScriptedAdapter(lambda: ws)
     bot = _make_bot(adapter)
     bot._get_authorization_header = AsyncMock(side_effect=RuntimeError("token"))  # type: ignore[method-assign]
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     release_saw_closed = _spy_release_after_close(monkeypatch, adapter, limiter, ws)
     task = asyncio.create_task(
         adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter)
@@ -1188,7 +1188,7 @@ async def test_forward_ws_resume_hello_4006_resets_and_identifies(monkeypatch):
         ]
     )
     sockets = [first_ws, second_ws]
-    adapter = _make_adapter(lambda: sockets.pop(0))
+    adapter = ScriptedAdapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
     state = _ConnectionState(
         session_id="SESSION_1",
@@ -1196,7 +1196,7 @@ async def test_forward_ws_resume_hello_4006_resets_and_identifies(monkeypatch):
         shard=(0, 1),
         single_connection=True,
     )
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
 
     await asyncio.wait_for(
         adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter), timeout=1
@@ -1226,7 +1226,7 @@ async def test_forward_ws_resume_hello_resumable_close_keeps_session(
     first_ws = ScriptedWebSocket([WebSocketClosed(close_code)])
     second_ws = ScriptedWebSocket([HELLO_PAYLOAD, WebSocketClosed(4915)])
     sockets = [first_ws, second_ws]
-    adapter = _make_adapter(lambda: sockets.pop(0))
+    adapter = ScriptedAdapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
     state = _ConnectionState(
         session_id="SESSION_1",
@@ -1255,7 +1255,7 @@ async def test_forward_ws_retries_identify_after_ready_parse_failure(monkeypatch
     first_ws = ScriptedWebSocket([hello, malformed_ready])
     second_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     sockets = [first_ws, second_ws]
-    adapter = _make_adapter(lambda: sockets.pop(0))
+    adapter = ScriptedAdapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
     limiter = _SessionStartLimiter(remaining=2, max_concurrency=2)
@@ -1278,9 +1278,9 @@ async def test_forward_ws_other_shard_connects_after_failed_identify_releases(
     failing_ws = ScriptedWebSocket([hello, json.dumps({"op": 9})])
     ready_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     sockets = [failing_ws, ready_ws]
-    adapter = _make_adapter(lambda: sockets.pop(0))
+    adapter = ScriptedAdapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
 
     async def run_shard(shard: int) -> None:
         state = _ConnectionState(shard=(shard, 2), single_connection=False)
@@ -1304,7 +1304,7 @@ async def test_forward_ws_waiter_woken_by_other_shard_release_during_reset(
 ):
     hello = HELLO_PAYLOAD
     ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
-    adapter = _make_adapter(lambda: ws)
+    adapter = ScriptedAdapter(lambda: ws)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(1, 2), single_connection=False)
     limiter = _SessionStartLimiter(
@@ -1329,10 +1329,10 @@ async def test_forward_ws_waiter_woken_by_other_shard_release_during_reset(
 
 @pytest.mark.asyncio
 async def test_ready_parse_failure_keeps_consumed_quota():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     ws = ScriptedWebSocket([json.dumps({"op": 0, "s": 1, "t": "READY", "d": {}})])
 
     with pytest.raises(ValidationError):
@@ -1347,11 +1347,11 @@ async def test_ready_on_ready_error_keeps_consumed_quota():
     def raise_on_ready(_event):
         raise RuntimeError("on_ready")
 
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     bot.on_ready = raise_on_ready  # type: ignore[method-assign]
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     ws = ScriptedWebSocket([READY_PAYLOAD])
 
     with pytest.raises(RuntimeError, match="on_ready"):
@@ -1362,10 +1362,10 @@ async def test_ready_on_ready_error_keeps_consumed_quota():
 
 @pytest.mark.asyncio
 async def test_identify_send_failure_rolls_back_session_quota():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
-    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    limiter = _single_session_limiter()
     ws = FailingSendWebSocket([])
 
     result = await adapter._authenticate(bot, ws, state, limiter=limiter)  # type: ignore[arg-type]
@@ -1377,7 +1377,7 @@ async def test_identify_send_failure_rolls_back_session_quota():
 
 @pytest.mark.asyncio
 async def test_token_failure_does_not_consume_quota():
-    adapter = _make_adapter(lambda: None)
+    adapter = ScriptedAdapter(lambda: None)
     bot = _make_bot(adapter)
     bot._get_authorization_header = AsyncMock(side_effect=RuntimeError("token"))  # type: ignore[method-assign]
     state = _ConnectionState(shard=(0, 1), single_connection=True)
@@ -1404,7 +1404,7 @@ async def test_forward_ws_connect_failure_does_not_consume_remaining(monkeypatch
             raise RuntimeError("connect failed")
         return second_ws
 
-    adapter = _make_adapter(factory)
+    adapter = ScriptedAdapter(factory)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
     limiter = _SessionStartLimiter(remaining=1, max_concurrency=10)
@@ -1425,7 +1425,7 @@ async def test_forward_ws_failed_hello_does_not_consume_remaining(monkeypatch):
     first_ws = ScriptedWebSocket(["invalid"])
     second_ws = ScriptedWebSocket([hello, READY_PAYLOAD, WebSocketClosed(4915)])
     sockets = [first_ws, second_ws]
-    adapter = _make_adapter(lambda: sockets.pop(0))
+    adapter = ScriptedAdapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
     limiter = _SessionStartLimiter(remaining=1, max_concurrency=10)
