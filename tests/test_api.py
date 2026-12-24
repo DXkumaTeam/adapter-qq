@@ -1154,8 +1154,8 @@ async def test_group_default_audio_file_name_matches_format(data, expected_name)
 
 
 @pytest.mark.asyncio
-async def test_file_upload_endpoints_validate_direct_upload_fields():
-    bot, adapter = create_bot({"file_info": "INFO"})
+async def test_direct_upload_rejects_missing_or_invalid_fields():
+    bot, _ = create_bot({"file_info": "INFO"})
 
     with pytest.raises(ValueError, match="file_name"):
         await bot.post_c2c_files(openid="USER", file_type=1, file_data=b"data")
@@ -1210,6 +1210,11 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
     with pytest.raises(ValueError, match="必须提供"):
         await bot.post_group_files(group_openid="GROUP", file_type=1)
 
+
+@pytest.mark.asyncio
+async def test_direct_upload_sends_file_data_url_and_upload_id():
+    bot, adapter = create_bot({"file_info": "INFO"})
+
     await bot.post_c2c_files(
         openid="USER", file_type=1, file_data=b"data", file_name="a.png"
     )
@@ -1250,6 +1255,12 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
         openid="USER", file_type=4, url="https://example.com/a.anything"
     )
     assert adapter.requests[-1].json["file_type"] == 4
+
+
+@pytest.mark.asyncio
+async def test_direct_upload_validates_extension_by_upload_mode():
+    bot, adapter = create_bot({"file_info": "INFO"})
+
     with pytest.raises(ValueError, match="不支持"):
         await bot.post_c2c_files(
             openid="USER", file_type=1, url="https://example.com/a.gif"
@@ -1308,6 +1319,28 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
             url="https://example.com/download",
             file_name="image.gif",
         )
+    # URL 上传的 file_name 可省略；可选 file_name 无后缀时不额外拦截
+    await bot.post_c2c_files(
+        openid="USER",
+        file_type=1,
+        url="https://example.com/download",
+        file_name="image",
+    )
+    assert adapter.requests[-1].json["file_name"] == "image"
+    await bot.post_c2c_files(
+        openid="USER", file_type=1, url="https://example.com/download"
+    )
+    assert adapter.requests[-1].json["url"] == "https://example.com/download"
+    await bot.post_group_files(
+        group_openid="GROUP", file_type=1, url="https://example.com/download"
+    )
+    assert adapter.requests[-1].json["url"] == "https://example.com/download"
+
+
+@pytest.mark.asyncio
+async def test_direct_upload_validates_voice_file_type_per_target():
+    bot, adapter = create_bot({"file_info": "INFO"})
+
     # C2C 语音仅支持 silk；群语音支持 silk/mp3/wav
     with pytest.raises(ValueError, match="不支持"):
         await bot.post_c2c_files(
@@ -1330,22 +1363,12 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
         group_openid="GROUP", file_type=3, url="https://example.com/a.silk"
     )
     assert adapter.requests[-1].json["url"] == "https://example.com/a.silk"
-    # URL 上传的 file_name 可省略；可选 file_name 无后缀时不额外拦截
-    await bot.post_c2c_files(
-        openid="USER",
-        file_type=1,
-        url="https://example.com/download",
-        file_name="image",
-    )
-    assert adapter.requests[-1].json["file_name"] == "image"
-    await bot.post_c2c_files(
-        openid="USER", file_type=1, url="https://example.com/download"
-    )
-    assert adapter.requests[-1].json["url"] == "https://example.com/download"
-    await bot.post_group_files(
-        group_openid="GROUP", file_type=1, url="https://example.com/download"
-    )
-    assert adapter.requests[-1].json["url"] == "https://example.com/download"
+
+
+@pytest.mark.asyncio
+async def test_direct_upload_validates_base64_string_size():
+    bot, adapter = create_bot({"file_info": "INFO"})
+
     # str 按 base64 解码后的二进制大小校验，编码后长度超过 5M 仍应通过
     encoded = b64encode(b"x" * 4_000_000).decode()
     assert len(encoded) > 5_000_000
