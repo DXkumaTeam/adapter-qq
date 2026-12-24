@@ -1329,6 +1329,7 @@ async def test_file_upload_endpoints_validate_direct_upload_fields():
     await bot.post_group_files(
         group_openid="GROUP", file_type=3, url="https://example.com/a.silk"
     )
+    assert adapter.requests[-1].json["url"] == "https://example.com/a.silk"
     # URL 上传的 file_name 可省略；可选 file_name 无后缀时不额外拦截
     await bot.post_c2c_files(
         openid="USER",

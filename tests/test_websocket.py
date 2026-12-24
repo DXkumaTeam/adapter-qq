@@ -128,20 +128,35 @@ class ScriptedWebSocket:
 
 
 def _make_adapter(ws_factory) -> Adapter:
+    closed_sockets: list[WebSocket] = []
+
     class ScriptedAdapter(Adapter):
         @override
         @asynccontextmanager
         async def websocket(self, setup: Request) -> AsyncGenerator[WebSocket, None]:
-            yield ws_factory()
+            ws = ws_factory()
+            try:
+                yield ws
+            finally:
+                closed_sockets.append(ws)
 
     adapter = ScriptedAdapter.__new__(ScriptedAdapter)
     adapter.bots = {}
     adapter.tasks = set()
+    adapter.closed_sockets = closed_sockets  # type: ignore[attr-defined]
     adapter.driver = SimpleNamespace(  # type: ignore[assignment]
         _bot_connect=lambda bot: None,
         _bot_disconnect=lambda bot: None,
     )
     return adapter
+
+
+async def _wait_until(predicate) -> None:
+    for _ in range(100):
+        if predicate():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("condition not met")
 
 
 def _make_bot(adapter: Adapter) -> Bot:
@@ -436,10 +451,7 @@ async def test_heartbeat_uses_own_state_and_sends_null_sequence():
         asyncio.create_task(adapter._heartbeat(ws_b, 1000, state_b)),
     ]
     try:
-        for _ in range(100):
-            if ws_a.sent and ws_b.sent:
-                break
-            await asyncio.sleep(0.01)
+        await _wait_until(lambda: bool(ws_a.sent and ws_b.sent))
     finally:
         for task in tasks:
             task.cancel()
@@ -683,6 +695,7 @@ async def test_forward_ws_resumes_after_loop_error(monkeypatch):
     assert [payload["op"] for payload in first_ws.sent] == [2]
     assert [payload["op"] for payload in second_ws.sent] == [6]
     assert second_ws.sent[0]["d"]["session_id"] == "SESSION_1"
+    assert second_ws.sent[0]["d"]["seq"] == 1
 
 
 @pytest.mark.asyncio
@@ -885,6 +898,27 @@ async def test_identify_receive_error_rolls_back_session_quota():
 
 
 @pytest.mark.asyncio
+async def test_authenticate_does_not_release_caller_permit():
+    adapter = _make_adapter(lambda: None)
+    bot = _make_bot(adapter)
+    state = _ConnectionState(shard=(0, 1), single_connection=True)
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    permit = await limiter.acquire()
+    assert permit
+    ws = ScriptedWebSocket([json.dumps({"op": 9})])
+
+    result = await adapter._authenticate(  # type: ignore[arg-type]
+        bot, ws, state, limiter=limiter, permit=permit
+    )
+
+    assert result is None
+    # 调用方传入的许可由 _forward_ws 释放，_authenticate 不提前回滚
+    assert limiter.remaining == 0
+    await limiter.release(permit)
+    assert limiter.remaining == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "failure",
     [
@@ -914,9 +948,29 @@ async def test_forward_ws_retries_identify_after_failure(monkeypatch, failure):
 
 
 @pytest.mark.asyncio
-async def test_forward_ws_releases_quota_before_reconnect_backoff(monkeypatch):
+@pytest.mark.parametrize(
+    "failure",
+    ["invalid_session", "hello_failure", "send_failure", "resumed_dispatch"],
+)
+async def test_forward_ws_releases_quota_before_reconnect_backoff(monkeypatch, failure):
+    class FailingSendWebSocket(ScriptedWebSocket):
+        async def send(self, data: str) -> None:
+            raise RuntimeError("send failed")
+
+    if failure == "invalid_session":
+        ws = ScriptedWebSocket([HELLO_PAYLOAD, json.dumps({"op": 9})])
+    elif failure == "hello_failure":
+        ws = ScriptedWebSocket(["invalid"])
+    elif failure == "send_failure":
+        ws = FailingSendWebSocket([HELLO_PAYLOAD])
+    else:
+        ws = ScriptedWebSocket(
+            [
+                HELLO_PAYLOAD,
+                json.dumps({"op": 0, "s": 1, "t": "RESUMED", "d": {}}),
+            ]
+        )
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 5)
-    ws = ScriptedWebSocket([HELLO_PAYLOAD, json.dumps({"op": 9})])
     adapter = _make_adapter(lambda: ws)
     bot = _make_bot(adapter)
     state = _ConnectionState(shard=(0, 1), single_connection=True)
@@ -925,13 +979,13 @@ async def test_forward_ws_releases_quota_before_reconnect_backoff(monkeypatch):
         adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter)
     )
     try:
-        for _ in range(100):
-            if limiter.remaining == 1:
-                break
-            await asyncio.sleep(0.01)
+        await _wait_until(
+            lambda: bool(adapter.closed_sockets) and limiter.remaining == 1  # type: ignore[attr-defined]
+        )
+        # 旧连接已关闭后才释放配额并进入 backoff
+        assert adapter.closed_sockets == [ws]  # type: ignore[attr-defined]
         assert limiter.remaining == 1
         assert not task.done()
-        # backoff 期间配额已释放，其他等待者可立即获取
         assert await asyncio.wait_for(limiter.acquire(), timeout=0.1)
     finally:
         task.cancel()

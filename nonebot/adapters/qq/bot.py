@@ -383,10 +383,10 @@ def _validate_file_upload(
         return
     if url is not None:
         _validate_media_url(url)
-    if file_data is None and url is None:
+    has_file_data = file_data is not None
+    if not has_file_data and url is None:
         raise ValueError("必须提供 url、file_data 或 upload_id 之一")
-    is_binary = file_data is not None
-    if is_binary:
+    if has_file_data:
         if not file_name:
             raise ValueError("二进制上传时 file_name 必填")
         if _file_data_size(file_data) > FILE_UPLOAD_DIRECT_LIMIT:
@@ -399,9 +399,9 @@ def _validate_file_upload(
     _validate_file_extension(
         file_type,
         file_name=file_name,
-        url=None if is_binary else url,
+        url=None if has_file_data else url,
         is_group=is_group,
-        require_extension=is_binary,
+        require_extension=has_file_data,
     )
 
 
