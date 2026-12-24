@@ -509,7 +509,7 @@ async def test_manual_shard_single_connection_disconnects_on_fatal_close(monkeyp
 
     await _run_forward_ws(adapter, bot, state)
 
-    assert "BOT" not in adapter.bots
+    assert bot.self_id not in adapter.bots
 
 
 @pytest.mark.asyncio
@@ -1119,10 +1119,14 @@ async def test_forward_ws_releases_quota_before_reconnect_backoff(monkeypatch, m
 @pytest.mark.parametrize(
     ("responses", "expected_ops"),
     [
-        pytest.param([HELLO_PAYLOAD, WebSocketClosed(4914)], [2], id="identify_4914"),
-        pytest.param([HELLO_PAYLOAD, WebSocketClosed(4915)], [2], id="identify_4915"),
-        pytest.param([WebSocketClosed(4914)], [], id="hello_4914"),
-        pytest.param([WebSocketClosed(4915)], [], id="hello_4915"),
+        pytest.param(
+            [HELLO_PAYLOAD, WebSocketClosed(4914)], [2], id="close_after_identify_4914"
+        ),
+        pytest.param(
+            [HELLO_PAYLOAD, WebSocketClosed(4915)], [2], id="close_after_identify_4915"
+        ),
+        pytest.param([WebSocketClosed(4914)], [], id="close_at_hello_4914"),
+        pytest.param([WebSocketClosed(4915)], [], id="close_at_hello_4915"),
     ],
 )
 async def test_forward_ws_stops_on_fatal_close_and_releases_permit(
@@ -1233,7 +1237,7 @@ async def test_forward_ws_resume_hello_resumable_close_keeps_session(
 
     await asyncio.wait_for(adapter._forward_ws(bot, GATEWAY_URL, state), timeout=1)
 
-    # 普通/可恢复关闭不重置会话，下次仍发送 Resume
+    # 可恢复关闭不重置会话，下次仍发送 Resume
     assert first_ws.sent == []
     assert [payload["op"] for payload in second_ws.sent] == [6]
     resume = second_ws.sent[0]["d"]
@@ -1580,7 +1584,7 @@ async def test_run_bot_websocket_manual_shard_disconnects_on_fatal_close(monkeyp
     )
 
     assert ws.sent[0]["d"]["shard"] == [1, 2]
-    assert "BOT" not in adapter.bots
+    assert not adapter.bots
 
 
 @pytest.mark.asyncio
