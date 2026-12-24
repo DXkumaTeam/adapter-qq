@@ -423,13 +423,13 @@ class Adapter(BaseAdapter):
                     try:
                         heartbeat_interval = await self._hello(bot, ws, state)
                         if heartbeat_interval is not None:
-                            result = await self._authenticate(
+                            auth_result = await self._authenticate(
                                 bot, ws, state, limiter=limiter, permit=permit
                             )
-                            if result is False:
+                            if auth_result is False:
                                 self._log_session_limit_exhausted()
                                 return
-                            if result:
+                            if auth_result:
                                 heartbeat_task = asyncio.create_task(
                                     self._heartbeat(ws, heartbeat_interval, state)
                                 )
@@ -503,6 +503,9 @@ class Adapter(BaseAdapter):
                 f"Received unexpected payload: {payload!r}"
             )
             return payload.data.heartbeat_interval
+        except WebSocketClosed:
+            # 交给 _forward_ws 按关闭码决定重置、停止或 resume
+            raise
         except Exception as e:
             log(
                 "ERROR",
