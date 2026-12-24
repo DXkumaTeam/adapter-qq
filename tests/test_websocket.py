@@ -1150,6 +1150,7 @@ async def test_forward_ws_releases_after_close_on_token_failure(monkeypatch):
         await _wait_until(
             lambda: bool(adapter.closed_sockets) and limiter.remaining == 1
         )
+        assert ws.sent == []
         assert release_saw_closed == [True]
         assert not task.done()
     finally:
@@ -1171,13 +1172,19 @@ async def test_forward_ws_resume_hello_4006_resets_and_identifies(monkeypatch):
         shard=(0, 1),
         single_connection=True,
     )
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
 
-    await asyncio.wait_for(adapter._forward_ws(bot, GATEWAY_URL, state), timeout=1)
+    await asyncio.wait_for(
+        adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter), timeout=1
+    )
 
-    # Resume 重连在 Hello 阶段收到 4006，应重置会话并改为 Identify
+    # Resume 重连在 Hello 阶段收到 4006，应重置会话并重新获取许可 Identify
     assert first_ws.sent == []
     assert [payload["op"] for payload in second_ws.sent] == [2]
     assert state.session_id == "SESSION_1"
+    assert state.sequence == 1
+    assert bot.ready
+    assert limiter.remaining == 0
     assert adapter.lifecycle == [
         ("open", first_ws),
         ("close", first_ws),
@@ -1187,14 +1194,52 @@ async def test_forward_ws_resume_hello_4006_resets_and_identifies(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_forward_ws_stops_on_fatal_hello_close(monkeypatch):
-    ws = ScriptedWebSocket([WebSocketClosed(4915)])
-    adapter = _make_adapter(lambda: ws)
+@pytest.mark.parametrize("close_code", [1000, 1006, 4008, 4009])
+async def test_forward_ws_resume_hello_normal_close_keeps_session(
+    monkeypatch, close_code
+):
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    first_ws = ScriptedWebSocket([WebSocketClosed(close_code)])
+    second_ws = ScriptedWebSocket([HELLO_PAYLOAD, WebSocketClosed(4915)])
+    sockets = [first_ws, second_ws]
+    adapter = _make_adapter(lambda: sockets.pop(0))
     bot = _make_bot(adapter)
-    state = _ConnectionState(shard=(0, 1), single_connection=True)
+    state = _ConnectionState(
+        session_id="SESSION_1",
+        sequence=7,
+        shard=(0, 1),
+        single_connection=False,
+    )
 
     await asyncio.wait_for(adapter._forward_ws(bot, GATEWAY_URL, state), timeout=1)
 
+    # 普通/可恢复关闭不重置会话，下次仍发送 Resume
+    assert first_ws.sent == []
+    assert [payload["op"] for payload in second_ws.sent] == [6]
+    assert second_ws.sent[0]["d"]["session_id"] == "SESSION_1"
+    assert second_ws.sent[0]["d"]["seq"] == 7
+    assert state.ready
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("close_code", [4914, 4915])
+async def test_forward_ws_stops_on_fatal_hello_close(monkeypatch, close_code):
+    ws = ScriptedWebSocket([WebSocketClosed(close_code)])
+    adapter = _make_adapter(lambda: ws)
+    bot = _make_bot(adapter)
+    state = _ConnectionState(shard=(0, 1), single_connection=True)
+    limiter = _SessionStartLimiter(remaining=1, max_concurrency=1)
+    release_saw_closed = _spy_release_after_close(monkeypatch, adapter, limiter, ws)
+
+    await asyncio.wait_for(
+        adapter._forward_ws(bot, GATEWAY_URL, state, limiter=limiter), timeout=1
+    )
+
+    assert ws.sent == []
+    assert adapter.closed_sockets == [ws]
+    assert release_saw_closed == [True]
+    assert limiter.remaining == 1
+    assert "BOT" not in adapter.bots
     assert adapter.lifecycle == [("open", ws), ("close", ws)]
 
 
