@@ -422,7 +422,6 @@ class Adapter(BaseAdapter):
 
                     try:
                         heartbeat_interval = await self._hello(bot, ws, state)
-                        result: Literal[True, False] | None = None
                         if heartbeat_interval is not None:
                             result = await self._authenticate(
                                 bot, ws, state, limiter=limiter, permit=permit
@@ -430,14 +429,13 @@ class Adapter(BaseAdapter):
                             if result is False:
                                 self._log_session_limit_exhausted()
                                 return
+                            if result:
+                                heartbeat_task = asyncio.create_task(
+                                    self._heartbeat(ws, heartbeat_interval, state)
+                                )
 
-                        if heartbeat_interval is not None and result:
-                            heartbeat_task = asyncio.create_task(
-                                self._heartbeat(ws, heartbeat_interval, state)
-                            )
-
-                            # process events
-                            await self._loop(bot, ws, state)
+                                # process events
+                                await self._loop(bot, ws, state)
                     except WebSocketClosed as e:
                         log(
                             "ERROR",
@@ -545,10 +543,10 @@ class Adapter(BaseAdapter):
                     },
                 )
                 if limiter is not None and permit is None:
-                    permit = await limiter.acquire()
-                    if permit is None:
+                    owned_permit = await limiter.acquire()
+                    if owned_permit is None:
                         return False
-                    owned_permit = permit
+                    permit = owned_permit
             else:
                 payload = type_validate_python(
                     Resume,
