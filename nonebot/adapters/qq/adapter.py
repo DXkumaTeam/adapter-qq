@@ -403,7 +403,7 @@ class Adapter(BaseAdapter):
 
         while True:
             # Resume 不新建 Session，不占用 remaining；新建 Session 先取得许可
-            # 再连接，连接/鉴权失败或未收到 READY 时在 finally 回滚
+            # 再连接，旧连接关闭后才在 finally 回滚未消费许可并退避重连
             permit: _SessionPermit | None = None
             if not state.ready and limiter is not None:
                 permit = await limiter.acquire()
@@ -421,37 +421,23 @@ class Adapter(BaseAdapter):
                     )
 
                     try:
-                        # hello
                         heartbeat_interval = await self._hello(bot, ws, state)
-                        if heartbeat_interval is None:
-                            if permit is not None and limiter is not None:
-                                await limiter.release(permit)
-                                permit = None
-                            await asyncio.sleep(RECONNECT_INTERVAL)
-                            continue
+                        result: Literal[True, False] | None = None
+                        if heartbeat_interval is not None:
+                            result = await self._authenticate(
+                                bot, ws, state, limiter=limiter, permit=permit
+                            )
+                            if result is False:
+                                self._log_session_limit_exhausted()
+                                return
 
-                        # identify/resume
-                        result = await self._authenticate(
-                            bot, ws, state, limiter=limiter, permit=permit
-                        )
-                        if result is False:
-                            self._log_session_limit_exhausted()
-                            return
-                        if not result:
-                            # 鉴权失败未创建 Session，先释放配额再退避重连
-                            if permit is not None and limiter is not None:
-                                await limiter.release(permit)
-                                permit = None
-                            await asyncio.sleep(RECONNECT_INTERVAL)
-                            continue
+                        if heartbeat_interval is not None and result:
+                            heartbeat_task = asyncio.create_task(
+                                self._heartbeat(ws, heartbeat_interval, state)
+                            )
 
-                        # start heartbeat
-                        heartbeat_task = asyncio.create_task(
-                            self._heartbeat(ws, heartbeat_interval, state)
-                        )
-
-                        # process events
-                        await self._loop(bot, ws, state)
+                            # process events
+                            await self._loop(bot, ws, state)
                     except WebSocketClosed as e:
                         log(
                             "ERROR",
@@ -560,9 +546,9 @@ class Adapter(BaseAdapter):
                 )
                 if limiter is not None and permit is None:
                     permit = await limiter.acquire()
-                    owned_permit = permit
                     if permit is None:
                         return False
+                    owned_permit = permit
             else:
                 payload = type_validate_python(
                     Resume,
