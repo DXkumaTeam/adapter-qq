@@ -1258,7 +1258,7 @@ async def test_direct_upload_sends_file_data_url_and_upload_id():
 
 
 @pytest.mark.asyncio
-async def test_direct_upload_validates_extension_by_upload_mode():
+async def test_direct_upload_extension_rules_by_upload_mode():
     bot, adapter = create_bot({"file_info": "INFO"})
 
     with pytest.raises(ValueError, match="不支持"):
