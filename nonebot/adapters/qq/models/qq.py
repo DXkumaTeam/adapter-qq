@@ -62,25 +62,30 @@ class GroupMentionEveryone(BaseModel):
 GroupMention: TypeAlias = GroupMentionUser | GroupMentionEveryone
 
 
-class C2CNudgeUser(BaseModel):
+class NudgeUser(BaseModel):
+    """戳一戳用户（单聊与群聊共用，字段按场景出现）。"""
+
     id: str
     username: str | None = None
     user_openid: str | None = None
-    union_openid: str | None = None
-
-
-class GroupNudgeUser(C2CNudgeUser):
     member_openid: str | None = None
     member_nickname: str | None = None
+    union_openid: str | None = None
     bot: bool | None = None
     is_you: bool | None = None
+
+
+# 文档按场景区分 C2CNudgeUser/GroupNudgeUser，但线格式无判别字段且字段可共存，
+# 统一用 NudgeUser 建模，保留文档名称作为别名。
+C2CNudgeUser: TypeAlias = NudgeUser
+GroupNudgeUser: TypeAlias = NudgeUser
 
 
 class Nudge(BaseModel):
     """戳一戳信息（message_type=104）"""
 
-    from_: GroupNudgeUser = Field(alias="from")
-    to: GroupNudgeUser
+    from_: NudgeUser = Field(alias="from")
+    to: NudgeUser
     action: str | None = None
 
     if PYDANTIC_V2:
@@ -668,6 +673,7 @@ __all__ = [
     "MuteRecurringRule",
     "MuteScheduleRule",
     "Nudge",
+    "NudgeUser",
     "ParallelMessage",
     "PostC2CFilesPrepareReturn",
     "PostC2CFilesReturn",

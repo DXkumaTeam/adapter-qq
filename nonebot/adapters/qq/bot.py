@@ -2498,7 +2498,7 @@ class Bot(BaseBot):
     async def get_schedules(
         self, *, channel_id: str, since: int | datetime | None = None
     ) -> list[Schedule]:
-        """获取频道日程列表（文档已下线，保留历史兼容）。"""
+        """获取频道日程列表（文档 2026-12-23 已标记【已下线】，仅作历史兼容保留）。"""
         # 文档示例与 Tencent botpy 都用 GET + JSON body 传 since，非 query。
         if isinstance(since, datetime):
             since = int(since.timestamp() * 1000)
@@ -2512,7 +2512,7 @@ class Bot(BaseBot):
 
     @API
     async def get_schedule(self, *, channel_id: str, schedule_id: str) -> Schedule:
-        """获取频道日程详情（文档已下线，保留历史兼容）。"""
+        """获取频道日程详情（文档 2026-12-23 已标记【已下线】，仅作历史兼容保留）。"""
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(
@@ -2533,7 +2533,7 @@ class Bot(BaseBot):
         jump_channel_id: str | None = None,
         remind_type: RemindType | int,
     ) -> Schedule:
-        """创建频道日程（文档已下线，保留历史兼容）。"""
+        """创建频道日程（文档 2026-12-23 已标记【已下线】，仅作历史兼容保留）。"""
         if isinstance(start_timestamp, datetime):
             start_timestamp = int(start_timestamp.timestamp() * 1000)
 
@@ -2571,7 +2571,7 @@ class Bot(BaseBot):
         jump_channel_id: str | None = None,
         remind_type: RemindType | int | None = None,
     ) -> Schedule:
-        """修改频道日程（文档已下线，保留历史兼容）。"""
+        """修改频道日程（文档 2026-12-23 已标记【已下线】，仅作历史兼容保留）。"""
         if isinstance(start_timestamp, datetime):
             start_timestamp = int(start_timestamp.timestamp() * 1000)
 
@@ -2600,7 +2600,7 @@ class Bot(BaseBot):
 
     @API
     async def delete_schedule(self, *, channel_id: str, schedule_id: str) -> None:
-        """删除频道日程（文档已下线，保留历史兼容）。"""
+        """删除频道日程（文档 2026-12-23 已标记【已下线】，仅作历史兼容保留）。"""
         request = Request(
             "DELETE",
             self.adapter.get_api_base().joinpath(

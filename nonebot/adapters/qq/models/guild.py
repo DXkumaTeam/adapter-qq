@@ -263,8 +263,10 @@ class PinsMessage(BaseModel):
     message_ids: list[str]
 
 
-# Schedule（文档 2026-12-23 已下线，保留历史兼容）
+# Schedule（文档 2026-12-23 已标记【已下线】，仅作历史兼容保留）
 class RemindType(IntEnum):
+    """频道日程提醒类型（随日程接口下线，仅作历史兼容保留）。"""
+
     NO_REMIND = 0
     REMIND_START = 1
     REMIND_5_MIN = 2
@@ -274,7 +276,7 @@ class RemindType(IntEnum):
 
 
 class Schedule(BaseModel):
-    """频道日程（文档已下线，保留历史兼容）。"""
+    """频道日程（文档 2026-12-23 已标记【已下线】，仅作历史兼容保留）。"""
 
     id: str
     name: str
