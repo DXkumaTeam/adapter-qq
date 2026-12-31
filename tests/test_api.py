@@ -338,7 +338,9 @@ async def test_send_replies_to_group_msg_receive_event():
 
 
 @pytest.mark.asyncio
-async def test_send_replies_to_group_bot_recv_scope_change_event():
+async def test_send_replies_to_group_bot_recv_scope_change_event_historical_compat():
+    # 最新群消息接口文档 event_id 支持列表已移除该事件（changelog 20261218 曾称
+    # 同步调整），当前保留历史兼容。
     bot, adapter = create_bot()
     event = GroupBotRecvScopeChangeEvent(
         event_id="EVENT",

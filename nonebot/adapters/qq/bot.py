@@ -1453,8 +1453,10 @@ class Bot(BaseBot):
                 msg_ref_id=ref_idx,
             )
         elif isinstance(event, (GroupMsgReceiveEvent, GroupBotRecvScopeChangeEvent)):
-            # 文档允许 GROUP_BOT_RECV_SCOPE_CHANGE 通过 event_id 被动回复；
-            # GROUP_MSG_RECEIVE 已下线，保留历史兼容
+            # 最新群消息接口文档的 event_id 支持列表仅列 INTERACTION_CREATE、
+            # GROUP_ADD_ROBOT；GROUP_MSG_RECEIVE 已下线，
+            # GROUP_BOT_RECV_SCOPE_CHANGE 最新接口页也未列（changelog 20261218
+            # 仍称同步调整），二者保留历史兼容。
             return await self.send_to_group(
                 group_openid=event.group_openid,
                 message=message,
@@ -2491,11 +2493,12 @@ class Bot(BaseBot):
         )
         return type_validate_python(PinsMessage, await self._request(request))
 
-    # Schedule API
+    # Schedule API（文档 2026-12-23 已下线，以下接口保留历史兼容）
     @API
     async def get_schedules(
         self, *, channel_id: str, since: int | datetime | None = None
     ) -> list[Schedule]:
+        """获取频道日程列表（文档已下线，保留历史兼容）。"""
         # 文档示例与 Tencent botpy 都用 GET + JSON body 传 since，非 query。
         if isinstance(since, datetime):
             since = int(since.timestamp() * 1000)
@@ -2509,6 +2512,7 @@ class Bot(BaseBot):
 
     @API
     async def get_schedule(self, *, channel_id: str, schedule_id: str) -> Schedule:
+        """获取频道日程详情（文档已下线，保留历史兼容）。"""
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(
@@ -2529,6 +2533,7 @@ class Bot(BaseBot):
         jump_channel_id: str | None = None,
         remind_type: RemindType | int,
     ) -> Schedule:
+        """创建频道日程（文档已下线，保留历史兼容）。"""
         if isinstance(start_timestamp, datetime):
             start_timestamp = int(start_timestamp.timestamp() * 1000)
 
@@ -2566,6 +2571,7 @@ class Bot(BaseBot):
         jump_channel_id: str | None = None,
         remind_type: RemindType | int | None = None,
     ) -> Schedule:
+        """修改频道日程（文档已下线，保留历史兼容）。"""
         if isinstance(start_timestamp, datetime):
             start_timestamp = int(start_timestamp.timestamp() * 1000)
 
@@ -2594,6 +2600,7 @@ class Bot(BaseBot):
 
     @API
     async def delete_schedule(self, *, channel_id: str, schedule_id: str) -> None:
+        """删除频道日程（文档已下线，保留历史兼容）。"""
         request = Request(
             "DELETE",
             self.adapter.get_api_base().joinpath(
