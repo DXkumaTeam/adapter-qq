@@ -435,7 +435,7 @@ class QQMessageEvent(MessageEvent, QQMessage):
 
     def get_reply_message(self) -> Message | None:
         if self.reply:
-            return Message.from_qq_message(self.reply)
+            return Message._from_qq_message(self.reply, nested=True)
 
 
 @register_event_class

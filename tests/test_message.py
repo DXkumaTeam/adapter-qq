@@ -367,6 +367,36 @@ def test_group_message_event_group_id_is_optional():
     assert event.group_id is None
 
 
+def test_get_reply_message_expands_nested_elements_without_message_type():
+    event = type_validate_python(
+        GroupMessageCreateEvent,
+        {
+            "id": "1",
+            "content": "hi",
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "author": {
+                "id": "SENDER",
+                "member_openid": "SENDER",
+            },
+            "group_openid": "GROUP",
+            "reply": {
+                "content": "outer",
+                "msg_elements": [
+                    {
+                        "content": "inner",
+                        "msg_elements": [{"content": "deep"}],
+                    }
+                ],
+            },
+        },
+    )
+
+    reply = event.get_reply_message()
+
+    assert reply is not None
+    assert reply.extract_plain_text() == "outerinnerdeep"
+
+
 def test_parallel_message_nodes_are_flattened():
     message = QQMessage(
         id="1",
@@ -417,6 +447,29 @@ def test_parallel_message_node_nested_elements_are_flattened():
     result = Message.from_qq_message(message)
 
     assert result.extract_plain_text() == "nodeinnerdeep"
+
+
+def test_nested_element_without_message_type_expands_parallel_message():
+    message = QQMessage(
+        id="1",
+        content="",
+        timestamp="2024-01-01T00:00:00+00:00",
+        message_type=102,
+        msg_elements=[
+            {
+                "parallel_message": {
+                    "msg_nodes": [
+                        {"message_type": 0, "content": "a"},
+                        {"message_type": 0, "content": "b"},
+                    ]
+                }
+            }
+        ],
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert result.extract_plain_text() == "a\nb"
 
 
 def test_chat_record_elements_are_flattened():
