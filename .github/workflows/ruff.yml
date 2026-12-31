@@ -3,7 +3,7 @@ name: Ruff Lint
 on:
   push:
     branches:
-      - master
+      - main
   pull_request:
     paths:
       - "nonebot/**"
@@ -21,3 +21,5 @@ jobs:
 
       - name: Run Ruff Lint
         uses: astral-sh/ruff-action@v3
+        with:
+          version: "0.16.10"

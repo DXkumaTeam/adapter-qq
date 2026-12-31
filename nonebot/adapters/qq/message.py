@@ -394,6 +394,11 @@ class ArkDataSegment(MessageSegment):
         ark_name = self.data["ark_data"].ark_name or self.data["ark_data"].ark_type
         return f"<ark_data:{ark_name}>"
 
+    @classmethod
+    @override
+    def _validate(cls, value) -> Self:
+        return cls._validate_model_field(value, "ark_data", QQArkData)
+
 
 class _LocalAttachmentData(TypedDict):
     content: bytes
@@ -708,10 +713,10 @@ class Message(BaseMessage[MessageSegment]):
     @classmethod
     def from_guild_message(cls, message: GuildMessage) -> Self:
         msg = cls()
-        if message.mention_everyone:
-            msg.append(MessageSegment.mention_everyone())
         if message.content:
             msg.extend(Message(message.content))
+        if message.mention_everyone and not msg["mention_everyone"]:
+            msg.insert(0, MessageSegment.mention_everyone())
         if message.attachments:
             msg.extend(
                 MessageSegment.image(seg.url) for seg in message.attachments if seg.url

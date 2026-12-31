@@ -592,6 +592,31 @@ async def test_manual_shard_invalid_session_resets_bot():
 
 
 @pytest.mark.asyncio
+async def test_run_bot_websocket_retries_gateway_fetch_failure(monkeypatch):
+    ws = ScriptedWebSocket(_ready_ws_responses())
+    monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
+    adapter = ScriptedAdapter(lambda: ws)
+    adapter.qq_config = SimpleNamespace(  # type: ignore[assignment]
+        qq_custom_gateway_url=None
+    )
+    shard_url_get = AsyncMock(
+        side_effect=[RuntimeError("temporary failure"), _gateway_info()]
+    )
+    monkeypatch.setattr(Bot, "shard_url_get", shard_url_get)
+    monkeypatch.setattr(
+        Bot, "_get_authorization_header", AsyncMock(return_value="QQBot TOKEN")
+    )
+    bot_info = type_validate_python(BotInfo, {"id": "BOT", "secret": "SECRET"})
+
+    await adapter.run_bot_websocket(bot_info)
+    tasks = list(adapter.tasks)
+    await asyncio.wait_for(asyncio.gather(*tasks), timeout=1)
+
+    assert shard_url_get.await_count == 2
+    assert ws.sent[0]["op"] == 2
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("remaining", [0, -1])
 async def test_run_bot_websocket_stops_when_session_start_limit_exhausted(
     monkeypatch, remaining

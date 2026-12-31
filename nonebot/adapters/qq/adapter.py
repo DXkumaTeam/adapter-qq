@@ -327,19 +327,21 @@ class Adapter(BaseAdapter):
     async def run_bot_websocket(self, bot_info: BotInfo) -> None:
         bot = Bot(self, bot_info.id, bot_info)
 
-        # get sharded gateway url
-        try:
-            gateway_info = await bot.shard_url_get()
-            ws_url = URL(gateway_info.url)
-            if self.qq_config.qq_custom_gateway_url:
-                ws_url = self.qq_config.qq_custom_gateway_url
-        except Exception as e:
-            log(
-                "ERROR",
-                "<r><bg #f8bbd0>Failed to get gateway info.</bg #f8bbd0></r>",
-                e,
-            )
-            return
+        # get sharded gateway url；启动期获取失败时持续重试，避免 Bot 永久离线
+        while True:
+            try:
+                gateway_info = await bot.shard_url_get()
+                ws_url = URL(gateway_info.url)
+                if self.qq_config.qq_custom_gateway_url:
+                    ws_url = self.qq_config.qq_custom_gateway_url
+                break
+            except Exception as e:
+                log(
+                    "ERROR",
+                    "<r><bg #f8bbd0>Failed to get gateway info.</bg #f8bbd0></r>",
+                    e,
+                )
+                await asyncio.sleep(RECONNECT_INTERVAL)
 
         limit = gateway_info.session_start_limit
         limiter = _SessionStartLimiter(
@@ -775,6 +777,15 @@ class Adapter(BaseAdapter):
     def _webhook_verify(self, bot: Bot, payload: WebhookVerify) -> Response:
         plain_token = payload.data.plain_token
         event_ts = payload.data.event_ts
+        # 回调校验请求未带签名；若 plain_token 本身是 JSON 对象，调用方可把任意
+        # 事件 body 当 token 换取 timestamp+body 的签名，形成验签预言机。
+        try:
+            parsed_token = json.loads(plain_token)
+        except (TypeError, ValueError):
+            parsed_token = None
+        if isinstance(parsed_token, dict):
+            log("WARNING", "Invalid webhook verify plain_token")
+            return Response(400, content="Invalid plain_token")
 
         try:
             private_key = self._get_ed25519_key(bot)

@@ -153,6 +153,13 @@ class Event(BaseEvent):
     event_id: str | None = None
 
     @override
+    def get_type(self) -> str:
+        event_type = getattr(self, "__type__", None)
+        if isinstance(event_type, EventType):
+            return event_type.value
+        return str(event_type) if event_type is not None else "unknown"
+
+    @override
     def get_event_name(self) -> str:
         return self.__type__
 
@@ -471,12 +478,8 @@ class GroupMessageCreateEvent(QQMessageEvent):
 
     @override
     def get_message(self) -> Message:
-        # tmp fix to remove space before text due to at not in content
-        msg = Message.from_qq_message(self)
-        if msg and msg[0].type == "text":
-            msg[0].data["text"] = msg[0].data["text"].lstrip()
         if not hasattr(self, "message"):
-            self.message = msg
+            self.message = Message.from_qq_message(self)
         return self.message
 
     @override
