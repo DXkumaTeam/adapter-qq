@@ -33,6 +33,7 @@ from nonebot.adapters.qq.models import (
     Button,
     Channel,
     ChannelPermissions,
+    EmojiType,
     GroupAction,
     InlineKeyboard,
     InlineKeyboardRow,
@@ -51,6 +52,7 @@ from nonebot.adapters.qq.models import (
     PostC2CFilesPrepareReturn,
     PostGroupFilesPrepareReturn,
     QQMessage,
+    RemindType,
     RichObject,
     RichText,
     RichTextInfo,
@@ -562,6 +564,24 @@ def test_force_verify_image_resource_is_serialized():
         "content": "# hi",
         "force_verify_image_resource": True,
     }
+
+
+@pytest.mark.asyncio
+async def test_markdown_merge_preserves_force_verify_image_resource():
+    bot, adapter = create_bot()
+
+    await bot.send_to_c2c(
+        openid="USER",
+        message=MessageSegment.markdown(
+            MessageMarkdown(content="# hi", force_verify_image_resource=True)
+        )
+        + MessageSegment.mention_user("USER"),
+    )
+
+    data = adapter.requests[-1].json
+    assert data["msg_type"] == 2
+    assert data["markdown"]["force_verify_image_resource"] is True
+    assert data["markdown"]["content"] == '# hi<qqbot-at-user id="USER" />'
 
 
 @pytest.mark.asyncio
@@ -2457,6 +2477,28 @@ async def test_get_reaction_users_parses_return_model():
 
 
 @pytest.mark.asyncio
+async def test_reaction_paths_serialize_emoji_type_enum():
+    bot, adapter = create_bot(
+        {"users": [{"id": "USER"}], "cookie": "C", "is_end": True}
+    )
+
+    await bot.put_message_reaction(
+        channel_id="CHANNEL", message_id="M", type=EmojiType.SYSTEM, id="E"
+    )
+    assert adapter.requests[-1].url.path.endswith("/reactions/1/E")
+
+    await bot.delete_own_message_reaction(
+        channel_id="CHANNEL", message_id="M", type=EmojiType.SYSTEM, id="E"
+    )
+    assert adapter.requests[-1].url.path.endswith("/reactions/1/E")
+
+    await bot.get_reaction_users(
+        channel_id="CHANNEL", message_id="M", type=EmojiType.SYSTEM, id="E"
+    )
+    assert adapter.requests[-1].url.path.endswith("/reactions/1/E")
+
+
+@pytest.mark.asyncio
 async def test_post_guild_announces_returns_model():
     bot, adapter = create_bot({"guild_id": "GUILD", "message_id": "M"})
 
@@ -3376,6 +3418,15 @@ async def test_schedule_jump_channel_id_serialized_as_string():
     assert adapter.requests[-1].json["schedule"]["jump_channel_id"] == "JUMP"
     assert adapter.requests[-1].json["schedule"]["start_timestamp"] == "1"
     assert adapter.requests[-1].json["schedule"]["end_timestamp"] == "2"
+    assert adapter.requests[-1].json["schedule"]["remind_type"] == "1"
+
+    await bot.post_schedule(
+        channel_id="CHANNEL",
+        name="日程",
+        start_timestamp=1,
+        end_timestamp=2,
+        remind_type=RemindType.REMIND_START,
+    )
     assert adapter.requests[-1].json["schedule"]["remind_type"] == "1"
 
     await bot.patch_schedule(

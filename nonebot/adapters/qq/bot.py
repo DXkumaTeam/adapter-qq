@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from enum import IntEnum
 import hashlib
 import json
 from pathlib import Path
@@ -276,8 +277,14 @@ _MEDIA_SEGMENT_TYPES = (
 )
 
 
+def _stringify(value: Any) -> str:
+    if isinstance(value, IntEnum):
+        return str(value.value)
+    return str(value)
+
+
 def _str_or_none(value: Any) -> str | None:
-    return str(value) if value is not None else None
+    return _stringify(value) if value is not None else None
 
 
 def _validate_media_url(url: str) -> None:
@@ -616,6 +623,21 @@ async def _check_reply(
             message.append(MessageSegment.text(""))
 
 
+def _qq_message_quote_length(event: QQMessageEvent) -> int:
+    """计算事件末尾由 msg_elements 展开出的引用/聊天记录段数量。"""
+    if not event.msg_elements:
+        return 0
+    quote = Message()
+    if event.message_type == 103:
+        if event.content.strip():
+            quote.append(MessageSegment.text("\n"))
+    elif event.message_type != 102 or event.parallel_message is not None:
+        return 0
+    for element in event.msg_elements:
+        quote.extend(Message.from_qq_reply(element))
+    return len(quote)
+
+
 def _check_at_me(
     bot: "Bot",
     event: GuildMessageEvent | QQMessageEvent,
@@ -668,24 +690,39 @@ def _check_at_me(
     if not message:
         message.append(MessageSegment.text(""))
 
+    quote_length = (
+        _qq_message_quote_length(event) if isinstance(event, QQMessageEvent) else 0
+    )
+    body_end = max(len(message) - quote_length, 0)
+
     deleted = False
-    if _is_at_me_seg(message[0]):
-        message.pop(0)
+    leading_index = 0
+    while (
+        leading_index < body_end
+        and message[leading_index].type == "text"
+        and not message[leading_index].data["text"].strip()
+    ):
+        leading_index += 1
+
+    if leading_index < body_end and _is_at_me_seg(message[leading_index]):
+        del message[: leading_index + 1]
+        body_end -= leading_index + 1
         deleted = True
         event.to_me = True
-        if message and message[0].type == "text":
+        if body_end > 0 and message and message[0].type == "text":
             message[0].data["text"] = message[0].data["text"].lstrip()
             if not message[0].data["text"]:
                 del message[0]
+                body_end -= 1
 
-    if not deleted:
-        # check the last segment
-        i = -1
+    if not deleted and body_end > 0:
+        # check the last body segment (trailing quote segments stay untouched)
+        i = body_end - 1
         last_msg_seg = message[i]
         if (
             last_msg_seg.type == "text"
             and not last_msg_seg.data["text"].strip()
-            and len(message) >= 2
+            and i >= 1
         ):
             i -= 1
             last_msg_seg = message[i]
@@ -693,7 +730,7 @@ def _check_at_me(
         if _is_at_me_seg(last_msg_seg):
             deleted = True
             event.to_me = True
-            del message[i:]
+            del message[i:body_end]
 
     if not message:
         message.append(MessageSegment.text(""))
@@ -1180,7 +1217,24 @@ class Bot(BaseBot):
                 parts.append(seg.data["markdown"].content or "")
             elif seg.type in merge_types:
                 parts.append(str(seg))
-        merged_markdown = Message(MessageSegment.markdown("".join(parts)))
+        force_verify_values = {
+            seg.data["markdown"].force_verify_image_resource
+            for seg in markdown_segs
+            if seg.data["markdown"].force_verify_image_resource is not None
+        }
+        if len(force_verify_values) > 1:
+            raise MessageSegmentConflict(
+                "多个 markdown 段的 force_verify_image_resource 不一致，无法合并"
+            )
+        force_verify = next(iter(force_verify_values), None)
+        merged_markdown = Message(
+            MessageSegment.markdown(
+                MessageMarkdown(
+                    content="".join(parts),
+                    force_verify_image_resource=force_verify,
+                )
+            )
+        )
         remaining = Message(seg for seg in message if seg.type not in merge_types)
         return merged_markdown + remaining
 
@@ -2670,7 +2724,7 @@ class Bot(BaseBot):
                 "messages",
                 message_id,
                 "reactions",
-                str(type),
+                _stringify(type),
                 id,
             ),
         )
@@ -2688,7 +2742,7 @@ class Bot(BaseBot):
                 "messages",
                 message_id,
                 "reactions",
-                str(type),
+                _stringify(type),
                 id,
             ),
         )
@@ -2713,7 +2767,7 @@ class Bot(BaseBot):
                 "messages",
                 message_id,
                 "reactions",
-                str(type),
+                _stringify(type),
                 id,
             ),
             params=exclude_none({"cookie": cookie, "limit": limit}),

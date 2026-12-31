@@ -9,6 +9,7 @@ from nonebot.adapters.qq.models import (
     QQMessage,
     QQReplyMessage,
 )
+from nonebot.adapters.qq.models import Message as GuildMessage
 
 
 def _qq_message(content: str, mentions=None, attachments=None) -> QQMessage:
@@ -241,6 +242,60 @@ def test_inbound_ark_data_is_preserved_as_segment():
         "title": "标题",
         "jump_url": "https://example.com",
     }
+
+
+def test_ark_data_segment_validation_converts_dict_to_model():
+    message = type_validate_python(
+        Message,
+        [
+            {
+                "type": "ark_data",
+                "data": {
+                    "ark_data": {
+                        "ark_type": "miniapp",
+                        "ark_name": "小程序",
+                    }
+                },
+            }
+        ],
+    )
+
+    assert message[0].data["ark_data"].ark_name == "小程序"
+    assert str(message[0]) == "<ark_data:小程序>"
+
+
+def test_from_guild_message_does_not_duplicate_mention_everyone():
+    message = GuildMessage(
+        id="1",
+        channel_id="CHANNEL",
+        guild_id="GUILD",
+        content="@everyone hi",
+        mention_everyone=True,
+        author={"id": "AUTHOR"},
+    )
+
+    result = Message.from_guild_message(message)
+
+    assert len(result["mention_everyone"]) == 1
+    assert result.extract_plain_text() == " hi"
+
+
+def test_from_guild_message_prepends_structured_mention_everyone():
+    message = GuildMessage(
+        id="1",
+        channel_id="CHANNEL",
+        guild_id="GUILD",
+        content="hi",
+        mention_everyone=True,
+        author={"id": "AUTHOR"},
+    )
+
+    result = Message.from_guild_message(message)
+
+    assert [(seg.type, seg.data) for seg in result] == [
+        ("mention_everyone", {}),
+        ("text", {"text": "hi"}),
+    ]
 
 
 def test_inbound_nested_msg_elements_are_preserved():

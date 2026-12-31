@@ -8,6 +8,7 @@ from nonebot.adapters.qq.event import (
     AudioOrLiveChannelMemberExitEvent,
     C2CMessageCreateEvent,
     ChannelCreateEvent,
+    Event,
     ForumPostCreateEvent,
     ForumReplyCreateEvent,
     ForumThreadCreateEvent,
@@ -61,6 +62,25 @@ def test_group_message_event_keeps_union_openid_and_author_fields():
     assert event.union_group_openid == "UNION_GROUP"
     assert event.author.member_nickname == "昵称"
     assert event.author.avatar == "https://example.com/avatar.png"
+
+
+def test_unknown_payload_falls_back_to_base_event():
+    payload = type_validate_python(
+        Dispatch,
+        {
+            "op": 0,
+            "t": "UNKNOWN_EVENT",
+            "id": "EVENT_ID",
+            "d": {"foo": "bar"},
+        },
+    )
+
+    event = Adapter.payload_to_event(payload)
+
+    assert type(event) is Event
+    assert event.event_id == "EVENT_ID"
+    assert event.get_type() == "UNKNOWN_EVENT"
+    assert event.get_event_name() == "UNKNOWN_EVENT"
 
 
 def test_c2c_nudge_event_parses_nudge():
