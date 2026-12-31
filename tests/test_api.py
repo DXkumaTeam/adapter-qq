@@ -345,53 +345,54 @@ async def test_send_replies_to_c2c_message_event_with_user_openid():
 
 
 @pytest.mark.asyncio
-async def test_send_c2c_message_event_uses_message_scene_msg_idx():
-    bot, adapter = create_bot()
-    event = type_validate_python(
-        C2CMessageCreateEvent,
-        {
-            "id": "MESSAGE",
-            "content": "hi",
-            "timestamp": "2026-08-05T12:51:27+08:00",
-            "author": {"id": "AUTHOR_ID", "user_openid": "USER_OPENID"},
-            "message_scene": {
-                "source": "default",
-                "ext": ["msg_idx=REFIDX_CURRENT=", "auth_token=test"],
+@pytest.mark.parametrize(
+    ("event_cls", "payload", "expected_path"),
+    [
+        pytest.param(
+            C2CMessageCreateEvent,
+            {
+                "id": "MESSAGE",
+                "content": "hi",
+                "timestamp": "2026-08-05T12:51:27+08:00",
+                "author": {"id": "AUTHOR_ID", "user_openid": "USER_OPENID"},
+                "message_scene": {
+                    "source": "default",
+                    "ext": ["msg_idx=REFIDX_CURRENT=", "auth_token=test"],
+                },
             },
-        },
-    )
+            "/v2/users/USER_OPENID/messages",
+            id="c2c",
+        ),
+        pytest.param(
+            GroupMessageCreateEvent,
+            {
+                "id": "MESSAGE",
+                "content": "hi",
+                "timestamp": "2026-08-05T12:51:27+08:00",
+                "group_openid": "GROUP",
+                "author": {"id": "AUTHOR_ID", "member_openid": "MEMBER_OPENID"},
+                "message_scene": {
+                    "source": "default",
+                    "ext": ["msg_idx=REFIDX_CURRENT=", "auth_token=test"],
+                },
+            },
+            "/v2/groups/GROUP/messages",
+            id="group",
+        ),
+    ],
+)
+async def test_send_message_event_uses_message_scene_msg_idx(
+    event_cls: type[C2CMessageCreateEvent] | type[GroupMessageCreateEvent],
+    payload: dict[str, Any],
+    expected_path: str,
+):
+    bot, adapter = create_bot()
+    event = type_validate_python(event_cls, payload)
 
     await bot.send(event, MessageSegment.reference("PLACEHOLDER") + "hi")
 
     request = adapter.requests[-1]
-    assert request.url.path == "/v2/users/USER_OPENID/messages"
-    assert request.json["msg_id"] == "MESSAGE"
-    assert request.json["msg_seq"] == 1
-    assert request.json["message_reference"]["message_id"] == "REFIDX_CURRENT="
-
-
-@pytest.mark.asyncio
-async def test_send_group_message_event_uses_message_scene_msg_idx():
-    bot, adapter = create_bot()
-    event = type_validate_python(
-        GroupMessageCreateEvent,
-        {
-            "id": "MESSAGE",
-            "content": "hi",
-            "timestamp": "2026-08-05T12:51:27+08:00",
-            "group_openid": "GROUP",
-            "author": {"id": "AUTHOR_ID", "member_openid": "MEMBER_OPENID"},
-            "message_scene": {
-                "source": "default",
-                "ext": ["msg_idx=REFIDX_CURRENT=", "auth_token=test"],
-            },
-        },
-    )
-
-    await bot.send(event, MessageSegment.reference("PLACEHOLDER") + "hi")
-
-    request = adapter.requests[-1]
-    assert request.url.path == "/v2/groups/GROUP/messages"
+    assert request.url.path == expected_path
     assert request.json["msg_id"] == "MESSAGE"
     assert request.json["msg_seq"] == 1
     assert request.json["message_reference"]["message_id"] == "REFIDX_CURRENT="

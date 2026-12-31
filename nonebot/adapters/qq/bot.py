@@ -545,7 +545,8 @@ async def _check_reply(
             summary = event.msg_elements[0]
             if summary.msg_idx:
                 return
-            # 在副本上补入 ref_msg_idx，供下游按索引追踪引用，同时保留原始摘要载荷。
+            # 在副本的 msg_idx 字段补入 ref_msg_idx，供下游按索引追踪引用，
+            # 同时保留原始摘要载荷。
             event.reply = deepcopy(summary)
             event.reply.msg_idx = ref_msg_idx
         if (
