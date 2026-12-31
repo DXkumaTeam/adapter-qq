@@ -2,7 +2,7 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Any, Literal, TypeAlias
 from urllib.parse import urlparse
 
-from nonebot.compat import PYDANTIC_V2, field_validator
+from nonebot.compat import PYDANTIC_V2, ConfigDict, field_validator
 from pydantic import BaseModel, Field
 
 from ._compat import after_model_validator
@@ -26,9 +26,9 @@ class FriendAddAuthor(BaseModel):
 
 class GroupMemberAuthor(BaseModel):
     id: str
-    bot: bool
+    bot: bool = False
     member_openid: str
-    member_role: GroupMemberRole
+    member_role: GroupMemberRole | None = None
     union_openid: str | None = None
     username: str | None = None
     member_nickname: str | None = None
@@ -60,6 +60,35 @@ class GroupMentionEveryone(BaseModel):
 
 
 GroupMention: TypeAlias = GroupMentionUser | GroupMentionEveryone
+
+
+class C2CNudgeUser(BaseModel):
+    id: str
+    username: str | None = None
+    user_openid: str | None = None
+    union_openid: str | None = None
+
+
+class GroupNudgeUser(C2CNudgeUser):
+    member_openid: str | None = None
+    member_nickname: str | None = None
+    bot: bool | None = None
+    is_you: bool | None = None
+
+
+class Nudge(BaseModel):
+    """戳一戳信息（message_type=104）"""
+
+    from_: GroupNudgeUser = Field(alias="from")
+    to: GroupNudgeUser
+    action: str | None = None
+
+    if PYDANTIC_V2:
+        model_config: ConfigDict = ConfigDict(populate_by_name=True)
+    else:
+
+        class Config:
+            allow_population_by_field_name = True
 
 
 class Attachment(BaseModel):
@@ -137,11 +166,14 @@ class QQMessage(BaseModel):
     mentions: list[GroupMention] | None = None
     attachments: list[Attachment] | None = None
     message_scene: _QQMessageScene | None = None
+    # 0=普通文本, 3=结构化卡片, 101=并行消息, 102=聊天记录, 103=引用消息, 104=戳一戳
+    # 104 时 content 为戳一戳文案，nudge 携带发起/接收者信息
     message_type: int | None = None
     msg_idx: str | None = None
     msg_elements: list[QQReplyMessage] | None = None
     ark_data: ArkData | None = None
     parallel_message: ParallelMessage | None = None
+    nudge: Nudge | None = None
 
 
 class UserQQMessage(QQMessage):
@@ -590,6 +622,7 @@ __all__ = [
     "BotPermission",
     "BotPermissionChangeItem",
     "BotPermissionItem",
+    "C2CNudgeUser",
     "FriendAddAuthor",
     "FriendAuthor",
     "GenerateUrlLinkData",
@@ -609,6 +642,7 @@ __all__ = [
     "GroupMention",
     "GroupMentionEveryone",
     "GroupMentionUser",
+    "GroupNudgeUser",
     "GroupQQMessage",
     "GroupRecvMsgSetting",
     "GroupRestrictChatSettingReturn",
@@ -633,6 +667,7 @@ __all__ = [
     "MsgNode",
     "MuteRecurringRule",
     "MuteScheduleRule",
+    "Nudge",
     "ParallelMessage",
     "PostC2CFilesPrepareReturn",
     "PostC2CFilesReturn",

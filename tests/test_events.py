@@ -6,6 +6,7 @@ from nonebot.adapters.qq import Adapter
 from nonebot.adapters.qq.event import (
     AudioOrLiveChannelMemberEnterEvent,
     AudioOrLiveChannelMemberExitEvent,
+    C2CMessageCreateEvent,
     ChannelCreateEvent,
     ForumPostCreateEvent,
     ForumReplyCreateEvent,
@@ -13,6 +14,7 @@ from nonebot.adapters.qq.event import (
     FriendAddEvent,
     FriendDelEvent,
     GroupAddRobotEvent,
+    GroupAtMessageCreateEvent,
     GroupBotPermissionChangeEvent,
     GroupBotProactiveMsgChangeEvent,
     GroupBotRecvScopeChangeEvent,
@@ -25,7 +27,12 @@ from nonebot.adapters.qq.event import (
     InteractionCreateEvent,
     SubscribeMessageStatusEvent,
 )
-from nonebot.adapters.qq.models import Dispatch, GetThreadsListReturn, GroupInfoReturn
+from nonebot.adapters.qq.models import (
+    Dispatch,
+    GetThreadsListReturn,
+    GroupInfoReturn,
+    Nudge,
+)
 
 
 def _group_message() -> dict:
@@ -53,6 +60,97 @@ def test_group_message_event_keeps_union_openid_and_author_fields():
     assert event.union_group_openid == "UNION_GROUP"
     assert event.author.member_nickname == "昵称"
     assert event.author.avatar == "https://example.com/avatar.png"
+
+
+def test_c2c_nudge_event_parses_nudge():
+    event = type_validate_python(
+        C2CMessageCreateEvent,
+        {
+            "id": "ROBOT1.0_nudge",
+            "content": "小华戳了戳你",
+            "timestamp": "2026-12-24T21:50:16+08:00",
+            "author": {
+                "id": "USER_OPENID",
+                "username": "小华",
+                "user_openid": "USER_OPENID",
+                "union_openid": "USER_UNION_OPENID",
+            },
+            "message_type": 104,
+            "nudge": {
+                "from": {
+                    "id": "USER_OPENID",
+                    "username": "小华",
+                    "user_openid": "USER_OPENID",
+                    "union_openid": "USER_UNION_OPENID",
+                },
+                "to": {
+                    "id": "BOT_OPENID",
+                    "username": "机器人123",
+                    "user_openid": "BOT_OPENID",
+                    "union_openid": "BOT_UNION_OPENID",
+                },
+                "action": "戳一戳",
+            },
+        },
+    )
+
+    assert event.message_type == 104
+    assert isinstance(event.nudge, Nudge)
+    assert event.nudge.action == "戳一戳"
+    assert event.nudge.from_.user_openid == "USER_OPENID"
+    assert event.nudge.from_.member_openid is None
+    assert event.nudge.to.user_openid == "BOT_OPENID"
+    assert event.get_message().extract_plain_text() == "小华戳了戳你"
+
+
+def test_group_nudge_event_defaults_missing_author_fields():
+    payload = {
+        "id": "ROBOT1.0_nudge",
+        "content": "小华戳了戳你",
+        "timestamp": "2026-12-24T21:53:39+08:00",
+        "author": {
+            "id": "MEMBER_OPENID",
+            "username": "小华",
+            "member_openid": "MEMBER_OPENID",
+            "member_nickname": "小华",
+            "union_openid": "USER_UNION_OPENID",
+        },
+        "group_openid": "GROUP_OPENID",
+        "message_type": 104,
+        "nudge": {
+            "from": {
+                "id": "MEMBER_OPENID",
+                "username": "小华",
+                "member_openid": "MEMBER_OPENID",
+                "member_nickname": "小华",
+                "union_openid": "USER_UNION_OPENID",
+            },
+            "to": {
+                "id": "BOT_MEMBER_OPENID",
+                "username": "机器人123",
+                "bot": True,
+                "member_openid": "BOT_MEMBER_OPENID",
+                "is_you": True,
+                "member_nickname": "机器人123",
+                "union_openid": "BOT_UNION_OPENID",
+            },
+            "action": "戳一戳",
+        },
+        "union_group_openid": "GROUP_UNION_OPENID",
+    }
+
+    for event_class in (GroupMessageCreateEvent, GroupAtMessageCreateEvent):
+        event = type_validate_python(event_class, payload)
+
+        assert event.message_type == 104
+        assert event.author.bot is False
+        assert event.author.member_role is None
+        assert isinstance(event.nudge, Nudge)
+        assert event.nudge.from_.member_openid == "MEMBER_OPENID"
+        assert event.nudge.from_.bot is None
+        assert event.nudge.to.bot is True
+        assert event.nudge.to.is_you is True
+        assert event.get_message().extract_plain_text() == "小华戳了戳你"
 
 
 def test_group_robot_event_keeps_union_group_openid():
