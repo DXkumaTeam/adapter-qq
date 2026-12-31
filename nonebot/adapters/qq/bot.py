@@ -2493,7 +2493,7 @@ class Bot(BaseBot):
         )
         return type_validate_python(PinsMessage, await self._request(request))
 
-    # Schedule API（文档 2026-12-23 已下线，以下接口保留历史兼容）
+    # Schedule API（文档 2026-12-23 已标记【已下线】，以下接口仅作历史兼容保留）
     @API
     async def get_schedules(
         self, *, channel_id: str, since: int | datetime | None = None
