@@ -142,6 +142,22 @@ async def test_group_reply_to_other_bot_is_not_to_me():
 
 
 @pytest.mark.asyncio
+async def test_group_reply_matches_author_id_via_mention_member_openid():
+    event = create_event(
+        mention_id="MEMBER_OPENID",
+        mention_user_id="AUTHOR_ID",
+        mention_is_you=True,
+        reply_author={"id": "AUTHOR_ID", "username": "author", "bot": False},
+    )
+    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+
+    await _check_reply(bot, event)
+
+    assert event.to_me is True
+    assert event.get_message().extract_plain_text() == "zssm\n都登不上"
+
+
+@pytest.mark.asyncio
 async def test_group_message_without_reference_is_not_a_reply():
     event = create_event(ref_msg_idx=None)
     original_message = event.get_message().copy()

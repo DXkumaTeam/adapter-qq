@@ -636,6 +636,22 @@ SEGMENT_TYPE_MAP: dict[str, type[MessageSegment]] = {
 }
 
 
+def _mention_user_ids(user: object) -> set[str]:
+    return {
+        value
+        for value in (
+            getattr(user, "member_openid", None),
+            getattr(user, "id", None),
+        )
+        if value
+    }
+
+
+def _is_you_mention_data(data: dict[str, Any]) -> bool:
+    """优先读取 is_you；兼容只带旧 is_bot（旧实现把 is_you 写入 is_bot）的数据。"""
+    return bool(data.get("is_you", data.get("is_bot", False)))
+
+
 class Message(BaseMessage[MessageSegment]):
     @classmethod
     @override
@@ -755,7 +771,11 @@ class Message(BaseMessage[MessageSegment]):
             msg.append(ArkDataSegment("ark_data", data={"ark_data": ark_data}))
 
     @classmethod
-    def from_qq_message(
+    def from_qq_message(cls, message: QQMessage | QQReplyMessage) -> Self:
+        return cls._from_qq_message(message)
+
+    @classmethod
+    def _from_qq_message(
         cls, message: QQMessage | QQReplyMessage, *, nested: bool = False
     ) -> Self:
         msg = cls()
@@ -766,9 +786,11 @@ class Message(BaseMessage[MessageSegment]):
         #         ),
         #         "message": message.msg_elements[0]
         #     }))
-        if (
-            parallel_message := getattr(message, "parallel_message", None)
-        ) and message.message_type == 101:
+        parallel_message = getattr(message, "parallel_message", None)
+        parallel_expanded = bool(parallel_message) and (
+            message.message_type == 101 or (nested and message.message_type is None)
+        )
+        if parallel_expanded:
             for index, node in enumerate(parallel_message.msg_nodes):
                 if index and node.content:
                     msg.append(Text("text", {"text": "\n"}))
@@ -776,7 +798,7 @@ class Message(BaseMessage[MessageSegment]):
                     msg, node.content, node.attachments, node.ark_data
                 )
                 for element in node.msg_elements or []:
-                    msg.extend(cls.from_qq_message(element, nested=True))
+                    msg.extend(cls._from_qq_message(element, nested=True))
         cls._extend_qq_content(
             msg, message.content, message.attachments, message.ark_data
         )
@@ -827,14 +849,15 @@ class Message(BaseMessage[MessageSegment]):
         # 引用/聊天记录内容放在最后，避免其中的 @ 提前占位、压掉正文的结构化
         # mentions 与 @全体成员
         if message.msg_elements and (
-            # 递归子元素可能省略 message_type，作为父元素的一部分直接展开
-            nested
             # 103 的 msg_elements 是被引用内容，即使同时带 parallel_message 也要展开
-            or message.message_type == 103
+            message.message_type == 103
             or (
                 message.message_type == 102
                 and not getattr(message, "parallel_message", None)
             )
+            # 递归子元素可能省略 message_type；若已展开 parallel_message 则不再
+            # 重复展开 msg_elements
+            or (nested and not parallel_expanded)
         ):
             for index, element in enumerate(message.msg_elements):
                 # 103 的元素是被引用内容，与本条正文之间用换行隔开
@@ -844,7 +867,7 @@ class Message(BaseMessage[MessageSegment]):
                     and message.content.strip()
                 ):
                     msg.append(Text("text", {"text": "\n"}))
-                msg.extend(cls.from_qq_message(element, nested=True))
+                msg.extend(cls._from_qq_message(element, nested=True))
         return msg
 
     def extract_content(self, escape_text: bool = True) -> str:

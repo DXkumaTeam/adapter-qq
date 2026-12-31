@@ -1,3 +1,5 @@
+from collections.abc import Collection
+
 from nonebot.permission import Permission
 
 from .event import (
@@ -8,7 +10,7 @@ from .event import (
 )
 
 
-def _guild_roles(event: object) -> tuple[str, ...] | list[str] | set[str]:
+def _guild_roles(event: object) -> Collection[str]:
     member = getattr(event, "member", None)
     return getattr(member, "roles", None) or ()
 

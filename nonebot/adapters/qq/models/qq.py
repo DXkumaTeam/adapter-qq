@@ -251,9 +251,9 @@ class UploadPartItem(_BlockSizeBase):
 
 
 class UploadConfig(BaseModel):
-    concurrency: int
-    retry_timeout: int
-    retry_delay: int
+    concurrency: int = 1
+    retry_timeout: int = 300
+    retry_delay: int = 1
 
 
 MediaImageContentType = Literal["image/png", "image/jpeg", "image/gif", "image/webp"]
@@ -291,7 +291,7 @@ class _UploadPrepareReturn(_BlockSizeBase):
     upload_id: str
     block_size: str
     parts: list[UploadPartItem]
-    upload_config: UploadConfig
+    upload_config: UploadConfig = Field(default_factory=UploadConfig)
 
 
 class PostC2CFilesPrepareReturn(_UploadPrepareReturn):
@@ -694,6 +694,7 @@ __all__ = [
     "ReviewQA",
     "SetMemberMuteState",
     "SubscribeMsgTemplateResult",
+    "UploadConfig",
     "UserInfoReturn",
     "UserQQMessage",
     "VerifyInfo",
