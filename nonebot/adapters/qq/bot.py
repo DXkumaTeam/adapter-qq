@@ -526,7 +526,7 @@ async def _check_reply(
     else:
         if event.message_type != 103 or not event.msg_elements:
             return
-        ref_msg_idx = event.message_scene.ref_msg_idx if event.message_scene else None
+        ref_msg_idx = event.scene_ref_msg_idx
         if not ref_msg_idx:
             return
         event.reply = next(
@@ -543,8 +543,9 @@ async def _check_reply(
             if len(event.msg_elements) != 1:
                 return
             summary = event.msg_elements[0]
-            if summary.msg_idx is not None:
+            if summary.msg_idx:
                 return
+            # 在副本上补入 ref_msg_idx，供下游按索引追踪引用，同时保留原始摘要载荷。
             event.reply = deepcopy(summary)
             event.reply.msg_idx = ref_msg_idx
         if (
@@ -1488,7 +1489,7 @@ class Bot(BaseBot):
                 message=message,
                 msg_id=event.id,
                 msg_seq=event._reply_seq,
-                msg_ref_id=event.message_scene.msg_idx if event.message_scene else None,
+                msg_ref_id=event.scene_msg_idx,
             )
         elif isinstance(event, GroupMessageCreateEvent):
             event._reply_seq += 1
@@ -1497,7 +1498,7 @@ class Bot(BaseBot):
                 message=message,
                 msg_id=event.id,
                 msg_seq=event._reply_seq,
-                msg_ref_id=event.message_scene.msg_idx if event.message_scene else None,
+                msg_ref_id=event.scene_msg_idx,
             )
         elif isinstance(event, (GroupMsgReceiveEvent, GroupBotRecvScopeChangeEvent)):
             # 最新群消息接口文档的 event_id 支持列表仅列 INTERACTION_CREATE、

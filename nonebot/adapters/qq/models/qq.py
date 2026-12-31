@@ -121,17 +121,22 @@ class _QQMessageScene(BaseModel):
     ext: list[str]
     source: str
 
+    def _get_ext(self, key: str) -> str | None:
+        prefix = f"{key}="
+        return next(
+            (s.removeprefix(prefix) for s in self.ext if s.startswith(prefix)),
+            None,
+        )
+
     @property
     def msg_idx(self) -> str | None:
         """当前消息的引用索引。"""
-        key = "msg_idx="
-        return next((s.removeprefix(key) for s in self.ext if s.startswith(key)), None)
+        return self._get_ext("msg_idx")
 
     @property
     def ref_msg_idx(self) -> str | None:
         """当前消息所引用的原消息索引。"""
-        key = "ref_msg_idx="
-        return next((s.removeprefix(key) for s in self.ext if s.startswith(key)), None)
+        return self._get_ext("ref_msg_idx")
 
 
 class _ReplyAuthor(BaseModel):
@@ -186,6 +191,7 @@ class QQMessage(BaseModel):
     # 0=普通文本, 3=结构化卡片, 101=并行消息, 102=聊天记录, 103=引用消息, 104=戳一戳
     # 104 时 content 为戳一戳文案，nudge 携带发起/接收者信息
     message_type: int | None = None
+    # 旧版顶层字段，保留兼容；事件索引请读取 message_scene.msg_idx / ref_msg_idx
     msg_idx: str | None = None
     msg_elements: list[QQReplyMessage] | None = None
     ark_data: ArkData | None = None
