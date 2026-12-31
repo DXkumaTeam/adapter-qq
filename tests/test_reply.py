@@ -11,6 +11,10 @@ from nonebot.adapters.qq.event import GroupMessageCreateEvent
 from nonebot.adapters.qq.models import Dispatch, QQReplyMessage
 
 
+def create_bot() -> SimpleNamespace:
+    return SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+
+
 def create_event(
     *,
     content: str | None = None,
@@ -54,7 +58,7 @@ def create_event(
 @pytest.mark.asyncio
 async def test_group_reply_removes_automatic_mention():
     event = create_event()
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -73,9 +77,8 @@ async def test_group_reply_with_unindexed_summary():
     scene = event.message_scene
     assert scene is not None
     scene_before = model_dump(scene)
-    ext_before = list(scene.ext)
     event.msg_elements = [QQReplyMessage(content="嵌套引用摘要")]
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -84,7 +87,6 @@ async def test_group_reply_with_unindexed_summary():
     assert event.reply.msg_idx == "REFIDX_REPLY="
     assert event.msg_elements[0].msg_idx is None
     assert event.message_scene is scene
-    assert scene.ext == ext_before
     assert model_dump(scene) == scene_before
 
 
@@ -108,7 +110,7 @@ async def test_group_reply_with_unindexed_summary_for_tmp_reference():
     event = create_event(ref_msg_idx="TMP_xxxxxxxx")
     assert event.msg_elements is not None
     event.msg_elements[0].msg_idx = None
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -123,7 +125,7 @@ async def test_group_reply_treats_empty_summary_msg_idx_as_missing():
     event = create_event()
     assert event.msg_elements is not None
     event.msg_elements[0].msg_idx = ""
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -141,7 +143,7 @@ async def test_group_reply_matches_indexed_element_among_multiple():
         QQReplyMessage(content="target", msg_idx="REFIDX_REPLY="),
     ]
     event.msg_elements = elements
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -156,7 +158,7 @@ async def test_group_reply_ignores_multiple_unindexed_elements():
         QQReplyMessage(content="second"),
     ]
     original_message = event.get_message().copy()
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -168,7 +170,7 @@ async def test_group_reply_ignores_multiple_unindexed_elements():
 async def test_group_reply_requires_matching_reference_index():
     event = create_event(ref_msg_idx="REFIDX_OTHER=")
     original_message = event.get_message().copy()
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -187,7 +189,7 @@ async def test_group_reply_preserves_mismatched_leading_mention():
         }
     )
     original_message = event.get_message().copy()
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -198,7 +200,7 @@ async def test_group_reply_preserves_mismatched_leading_mention():
 @pytest.mark.asyncio
 async def test_group_reply_to_bot_remains_to_me():
     event = create_event(mention_id="BOT", mention_is_you=True)
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -213,7 +215,7 @@ async def test_group_reply_matches_mention_by_member_openid():
         mention_user_id="USER_ID",
         mention_is_bot=True,
     )
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -229,7 +231,7 @@ async def test_group_reply_to_other_bot_is_not_to_me():
         mention_is_bot=True,
         mention_is_you=False,
     )
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -245,7 +247,7 @@ async def test_group_reply_matches_author_id_via_mention_member_openid():
         mention_is_you=True,
         reply_author={"id": "AUTHOR_ID", "username": "author", "bot": False},
     )
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 
@@ -257,7 +259,7 @@ async def test_group_reply_matches_author_id_via_mention_member_openid():
 async def test_group_message_without_reference_is_not_a_reply():
     event = create_event(ref_msg_idx=None)
     original_message = event.get_message().copy()
-    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+    bot = create_bot()
 
     await _check_reply(bot, event)
 

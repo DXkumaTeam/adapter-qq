@@ -191,12 +191,26 @@ class QQMessage(BaseModel):
     # 0=普通文本, 3=结构化卡片, 101=并行消息, 102=聊天记录, 103=引用消息, 104=戳一戳
     # 104 时 content 为戳一戳文案，nudge 携带发起/接收者信息
     message_type: int | None = None
-    # 旧版顶层字段，保留兼容；事件索引请读取 message_scene.msg_idx / ref_msg_idx
+    # 旧版顶层字段，保留兼容；事件索引请读取 scene_msg_idx / scene_ref_msg_idx
     msg_idx: str | None = None
     msg_elements: list[QQReplyMessage] | None = None
     ark_data: ArkData | None = None
     parallel_message: ParallelMessage | None = None
     nudge: Nudge | None = None
+
+    def _get_scene_ext(self, key: str) -> str | None:
+        scene = self.message_scene
+        return scene._get_ext(key) if scene is not None else None
+
+    @property
+    def scene_msg_idx(self) -> str | None:
+        """当前消息在 message_scene.ext 中的引用索引。"""
+        return self._get_scene_ext("msg_idx")
+
+    @property
+    def scene_ref_msg_idx(self) -> str | None:
+        """当前消息所引用的原消息在 message_scene.ext 中的索引。"""
+        return self._get_scene_ext("ref_msg_idx")
 
 
 class UserQQMessage(QQMessage):
