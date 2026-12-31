@@ -2,6 +2,7 @@ from nonebot.compat import model_dump, type_validate_python
 import pytest
 
 from nonebot.adapters.qq.models import (
+    DMS,
     Action,
     Button,
     ButtonInteraction,
@@ -275,3 +276,15 @@ def test_schedule_and_thread_timestamps_accept_numeric_strings():
         PutThreadReturn, {"task_id": "TASK", "create_time": "1645503180"}
     )
     assert thread.create_time.timestamp() == pytest.approx(1645503180.0)
+
+
+def test_dms_create_time_accepts_numeric_string():
+    dms = type_validate_python(
+        DMS,
+        {
+            "guild_id": "GUILD",
+            "channel_id": "CHANNEL",
+            "create_time": "1642545606",
+        },
+    )
+    assert dms.create_time.timestamp() == pytest.approx(1642545606.0)

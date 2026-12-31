@@ -385,7 +385,9 @@ async def test_fatal_close_code_stops_reconnecting(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("close_code", [4006, 4007])
+@pytest.mark.parametrize(
+    "close_code", [4001, 4002, 4006, 4007, 4010, 4011, 4012, 4013, 4014]
+)
 async def test_non_resumable_close_resets_state(monkeypatch, close_code):
     monkeypatch.setattr("nonebot.adapters.qq.adapter.RECONNECT_INTERVAL", 0)
     first_ws = ScriptedWebSocket(
@@ -408,7 +410,7 @@ async def test_non_resumable_close_resets_state(monkeypatch, close_code):
 
     await _run_forward_ws(adapter, bot, state)
 
-    # 第一次 Identify 后遇到 4006/4007：不能 Resume，重连后重新发送 Identify，
+    # 第一次 Identify 后遇到不可 Resume 的 QQ 错误码：重连后重新发送 Identify，
     # 同时连接状态与单连接 bot 会话都被清理
     assert first_ws.sent[0]["op"] == 2
     assert second_ws.sent[0]["op"] == 2

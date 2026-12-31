@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import random
+import time
 from typing import (
     IO,
     TYPE_CHECKING,
@@ -15,6 +16,7 @@ from typing import (
     Literal,
     NoReturn,
     TypeAlias,
+    TypeVar,
     cast,
     overload,
 )
@@ -157,6 +159,15 @@ if TYPE_CHECKING:
 
 # 分片转存 BDH 通道异常，请重试
 FILE_BDH_ERROR_CODE = 40093001
+# 发送数据超时，请稍后重试（预上传/分片完成/文件合并错误码表均列出）
+FILE_UPLOAD_TIMEOUT_ERROR_CODE = 850027
+FILE_UPLOAD_RETRY_ERROR_CODES = frozenset(
+    {FILE_BDH_ERROR_CODE, FILE_UPLOAD_TIMEOUT_ERROR_CODE}
+)
+# 文档 UploadConfig 默认值；预上传阶段尚未拿到 upload_config，使用该默认值
+DEFAULT_UPLOAD_RETRY_TIMEOUT = 300
+DEFAULT_UPLOAD_RETRY_DELAY = 1
+_UPLOAD_RESULT = TypeVar("_UPLOAD_RESULT")
 
 # AccessToken 无效或过期，文档要求刷新 token 后重试一次
 TOKEN_INVALID_ERROR_CODE = 40011027
@@ -436,6 +447,52 @@ def _server_error_retry_delay(attempt: int) -> float:
     return base + random.uniform(0, SERVER_ERROR_RETRY_BASE_DELAY)
 
 
+def _is_retryable_upload_error(exc: Exception) -> bool:
+    if isinstance(exc, NetworkError):
+        return True
+    if isinstance(exc, ActionFailed):
+        if exc.status_code >= 500:
+            return True
+        try:
+            code = int(exc.code)
+        except (TypeError, ValueError):
+            return False
+        return code in FILE_UPLOAD_RETRY_ERROR_CODES
+    return False
+
+
+async def _retry_upload_call(
+    call: Callable[[], Awaitable[_UPLOAD_RESULT]],
+    *,
+    retry_timeout: int,
+    retry_delay: int,
+    operation: str,
+) -> _UPLOAD_RESULT:
+    """在 retry_timeout 秒内按 retry_delay 重试可恢复的上传失败。"""
+    deadline = time.monotonic() + max(retry_timeout, 0)
+    attempt = 0
+    while True:
+        try:
+            return await call()
+        except (ActionFailed, NetworkError) as e:
+            now = time.monotonic()
+            if not _is_retryable_upload_error(e) or now >= deadline:
+                raise
+            attempt += 1
+            delay = min(max(retry_delay, 0), max(deadline - now, 0))
+            log(
+                "DEBUG",
+                f"Upload {operation} failed ({e!r}), "
+                f"retry {attempt} after {delay:.2f}s.",
+            )
+            await asyncio.sleep(delay)
+
+
+def _is_you_mention_data(data: dict[str, Any]) -> bool:
+    """优先读取 is_you；兼容只带旧 is_bot（旧实现把 is_you 写入 is_bot）的数据。"""
+    return bool(data.get("is_you", data.get("is_bot", False)))
+
+
 def _dump_suggest_prompt(
     suggest_prompt: list[SuggestPrompt] | None,
 ) -> list[dict[str, Any]] | None:
@@ -539,11 +596,17 @@ async def _check_reply(
         # 当前 QQ 群引用消息可能不下发 MsgElement.author；这种情况下，引用消息
         # 正文开头的首个用户提及是 QQ 客户端自动添加的回复对象。
         if not author_ids and mention_id not in {
-            getattr(user, "id", None) for user in event.mentions or []
+            value
+            for user in event.mentions or []
+            for value in (
+                getattr(user, "member_openid", None),
+                getattr(user, "id", None),
+            )
+            if value
         }:
             return
 
-        if mention.data.get("is_bot", False):
+        if _is_you_mention_data(mention.data):
             event.to_me = True
         del message[: mention_index + 1]
         if message and message[0].type == "text":
@@ -579,9 +642,18 @@ def _check_at_me(
         event.to_me = True
 
     if isinstance(event, GroupMessageCreateEvent):
+        if event.mentions and any(
+            getattr(user, "is_you", False) for user in event.mentions
+        ):
+            event.to_me = True
         for seg in message:
-            if seg.type == "mention_user" and seg.data.get("is_bot", False):
+            if seg.type != "mention_user":
+                continue
+            is_you = _is_you_mention_data(seg.data)
+            if is_you:
                 seg.data["user_id"] = bot.self_info.id
+            if is_you or seg.data.get("user_id") == bot.self_info.id:
+                event.to_me = True
 
     event.original_message = message.copy()
 
@@ -3051,12 +3123,17 @@ class Bot(BaseBot):
                 delay,
             ),
         )
-        return await self.post_c2c_files(
-            openid=openid,
-            file_type=file_type,
-            srv_send_msg=srv_send_msg,
-            upload_id=prepare.upload_id,
-            file_name=file_name,
+        return await _retry_upload_call(
+            lambda: self.post_c2c_files(
+                openid=openid,
+                file_type=file_type,
+                srv_send_msg=srv_send_msg,
+                upload_id=prepare.upload_id,
+                file_name=file_name,
+            ),
+            retry_timeout=prepare.upload_config.retry_timeout,
+            retry_delay=prepare.upload_config.retry_delay,
+            operation="c2c files merge",
         )
 
     async def _upload_part(
@@ -3067,32 +3144,28 @@ class Bot(BaseBot):
         data: bytes,
         finish: Callable[..., Awaitable[None]],
         semaphore: asyncio.Semaphore | None = None,
-        retry_timeout: int = 15,
-        retry_delay: int = 5,
-        max_attempts: int | None = None,
+        retry_timeout: int = DEFAULT_UPLOAD_RETRY_TIMEOUT,
+        retry_delay: int = DEFAULT_UPLOAD_RETRY_DELAY,
     ) -> None:
-        if max_attempts is None:
-            max_attempts = max(1, retry_timeout // max(retry_delay, 1) + 1)
-        if max_attempts < 1:
-            raise ValueError("max_attempts must be at least 1")
-
         async with semaphore or nullcontext():
-            await self.put_upload_part(presigned_url=presigned_url, data=data)
+            await _retry_upload_call(
+                lambda: self.put_upload_part(presigned_url=presigned_url, data=data),
+                retry_timeout=retry_timeout,
+                retry_delay=retry_delay,
+                operation=f"part {index} PUT",
+            )
             md5 = hashlib.md5(data).hexdigest()
-            for attempt in range(max_attempts):
-                try:
-                    await finish(
-                        upload_id=upload_id,
-                        part_index=index,
-                        block_size=len(data),
-                        md5=md5,
-                    )
-                except ActionFailed as e:
-                    if e.code != FILE_BDH_ERROR_CODE or attempt == max_attempts - 1:
-                        raise
-                    await asyncio.sleep(retry_delay)
-                else:
-                    break
+            await _retry_upload_call(
+                lambda: finish(
+                    upload_id=upload_id,
+                    part_index=index,
+                    block_size=len(data),
+                    md5=md5,
+                ),
+                retry_timeout=retry_timeout,
+                retry_delay=retry_delay,
+                operation=f"part {index} finish",
+            )
 
     async def _upload_parts(
         self,
@@ -3159,7 +3232,13 @@ class Bot(BaseBot):
             },
         )
         return type_validate_python(
-            PostC2CFilesPrepareReturn, await self._request(request)
+            PostC2CFilesPrepareReturn,
+            await _retry_upload_call(
+                lambda: self._request(request),
+                retry_timeout=DEFAULT_UPLOAD_RETRY_TIMEOUT,
+                retry_delay=DEFAULT_UPLOAD_RETRY_DELAY,
+                operation="c2c upload prepare",
+            ),
         )
 
     @API
@@ -3565,12 +3644,17 @@ class Bot(BaseBot):
                 delay,
             ),
         )
-        return await self.post_group_files(
-            group_openid=group_openid,
-            file_type=file_type,
-            srv_send_msg=srv_send_msg,
-            upload_id=prepare.upload_id,
-            file_name=file_name,
+        return await _retry_upload_call(
+            lambda: self.post_group_files(
+                group_openid=group_openid,
+                file_type=file_type,
+                srv_send_msg=srv_send_msg,
+                upload_id=prepare.upload_id,
+                file_name=file_name,
+            ),
+            retry_timeout=prepare.upload_config.retry_timeout,
+            retry_delay=prepare.upload_config.retry_delay,
+            operation="group files merge",
         )
 
     @API
@@ -3605,7 +3689,13 @@ class Bot(BaseBot):
             },
         )
         return type_validate_python(
-            PostGroupFilesPrepareReturn, await self._request(request)
+            PostGroupFilesPrepareReturn,
+            await _retry_upload_call(
+                lambda: self._request(request),
+                retry_timeout=DEFAULT_UPLOAD_RETRY_TIMEOUT,
+                retry_delay=DEFAULT_UPLOAD_RETRY_DELAY,
+                operation="group upload prepare",
+            ),
         )
 
     @API

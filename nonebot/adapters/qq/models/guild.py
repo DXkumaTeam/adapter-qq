@@ -241,6 +241,11 @@ class DMS(BaseModel):
     channel_id: str | None = None
     create_time: datetime | None = None
 
+    @field_validator("create_time", mode="before")
+    @classmethod
+    def parse_create_time(cls, v: Any) -> Any:
+        return _parse_unix_timestamp(v, milliseconds=False)
+
 
 # Announce
 class RecommendChannel(BaseModel):

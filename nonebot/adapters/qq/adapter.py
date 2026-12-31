@@ -51,8 +51,10 @@ from .utils import API, log
 
 RECONNECT_INTERVAL = 3.0
 # 文档：error-trace/websocket — 4008/4009 可继续 Resume；4000~4999 中其余 QQ
-# 错误码需重新 Identify；4914/4915 不可再连接。普通传输层关闭（无码或 <4000）
-# 按文档「断开重连后发 Resume」保留会话。
+# 错误码需重新 Identify（错误码表把 4001/4002/4010~4014 标为不可重试 IDENTIFY，
+# 但「简单处理逻辑」称其他错误重新发起 Identify，这里按后者处理）；
+# 4914/4915 不可再连接。普通传输层关闭（无码或 <4000）按文档「断开重连后发
+# Resume」保留会话。
 WS_RESUMABLE_CLOSE_CODES = frozenset({4008, 4009})
 WS_FATAL_CLOSE_CODES = frozenset({4914, 4915})
 # 文档：max_concurrency 为每 5s 可创建的 Session 数

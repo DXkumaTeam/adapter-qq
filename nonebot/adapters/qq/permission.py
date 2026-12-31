@@ -8,18 +8,23 @@ from .event import (
 )
 
 
+def _guild_roles(event: object) -> tuple[str, ...] | list[str] | set[str]:
+    member = getattr(event, "member", None)
+    return getattr(member, "roles", None) or ()
+
+
 async def _guild_channel_admin(
     event: AtMessageCreateEvent | MessageCreateEvent,
 ) -> bool:
-    return "5" in getattr(event.member, "roles", ())
+    return "5" in _guild_roles(event)
 
 
 async def _guild_admin(event: AtMessageCreateEvent | MessageCreateEvent) -> bool:
-    return "2" in getattr(event.member, "roles", ())
+    return "2" in _guild_roles(event)
 
 
 async def _guild_owner(event: AtMessageCreateEvent | MessageCreateEvent) -> bool:
-    return "4" in getattr(event.member, "roles", ())
+    return "4" in _guild_roles(event)
 
 
 GUILD_CHANNEL_ADMIN: Permission = Permission(_guild_channel_admin)
@@ -30,22 +35,27 @@ GUILD_OWNER: Permission = Permission(_guild_owner)
 """匹配任意频道群主群消息类型事件"""
 
 
+def _group_role(event: object) -> str | None:
+    author = getattr(event, "author", None)
+    return getattr(author, "member_role", None)
+
+
 async def _group_member(
     event: GroupAtMessageCreateEvent | GroupMessageCreateEvent,
 ) -> bool:
-    return event.author.member_role == "member"
+    return _group_role(event) == "member"
 
 
 async def _group_admin(
     event: GroupAtMessageCreateEvent | GroupMessageCreateEvent,
 ) -> bool:
-    return event.author.member_role == "admin"
+    return _group_role(event) == "admin"
 
 
 async def _group_owner(
     event: GroupAtMessageCreateEvent | GroupMessageCreateEvent,
 ) -> bool:
-    return event.author.member_role == "owner"
+    return _group_role(event) == "owner"
 
 
 GROUP_MEMBER: Permission = Permission(_group_member)

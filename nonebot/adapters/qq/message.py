@@ -317,6 +317,7 @@ class _MentionUserData(TypedDict):
     user_id: str
     username: NotRequired[str]
     is_bot: NotRequired[bool]
+    is_you: NotRequired[bool]
 
 
 @dataclass
@@ -754,7 +755,9 @@ class Message(BaseMessage[MessageSegment]):
             msg.append(ArkDataSegment("ark_data", data={"ark_data": ark_data}))
 
     @classmethod
-    def from_qq_message(cls, message: QQMessage | QQReplyMessage) -> Self:
+    def from_qq_message(
+        cls, message: QQMessage | QQReplyMessage, *, nested: bool = False
+    ) -> Self:
         msg = cls()
         # if isinstance(message, QQMessage) and message.msg_elements:
         #     msg.append(Reference("reference", {
@@ -773,21 +776,22 @@ class Message(BaseMessage[MessageSegment]):
                     msg, node.content, node.attachments, node.ark_data
                 )
                 for element in node.msg_elements or []:
-                    msg.extend(cls.from_qq_message(element))
+                    msg.extend(cls.from_qq_message(element, nested=True))
         cls._extend_qq_content(
             msg, message.content, message.attachments, message.ark_data
         )
 
+        group_mentions: list[GroupMentionUser] = []
+        mentions_everyone = False
         if isinstance(message, QQMessage) and message.mentions:
-            mentions = {
-                m.id: m for m in message.mentions if isinstance(m, GroupMentionUser)
-            }
+            group_mentions = [
+                m for m in message.mentions if isinstance(m, GroupMentionUser)
+            ]
             mentions_everyone = any(
                 isinstance(m, GroupMentionEveryone) for m in message.mentions
             )
-        else:
-            mentions = {}
-            mentions_everyone = False
+        mentions_by_member_openid = {m.member_openid: m for m in group_mentions}
+        mentions_by_id = {m.id: m for m in group_mentions}
 
         # QQMessage.mentions 会用 GroupMentionEveryone 结构化地下发"@全体成员"，
         # 不依赖 content 文本解析；content 里如果也带了对应标签，_construct 已经
@@ -797,41 +801,36 @@ class Message(BaseMessage[MessageSegment]):
 
         ats = msg["mention_user"]
         if not ats:
-            for mention in mentions.values():
+            for mention in group_mentions:
+                data: _MentionUserData = {
+                    "user_id": mention.member_openid or mention.id,
+                    "username": mention.username,
+                    "is_bot": mention.bot,
+                    "is_you": mention.is_you,
+                }
+                segment = MentionUser("mention_user", data)
                 if mention.is_you:
-                    msg.insert(
-                        0,
-                        MentionUser(
-                            "mention_user",
-                            {
-                                "user_id": mention.id,
-                                "username": mention.username,
-                                "is_bot": True,
-                            },
-                        ),
-                    )
+                    msg.insert(0, segment)
                 else:
-                    msg.append(
-                        MentionUser(
-                            "mention_user",
-                            {
-                                "user_id": mention.id,
-                                "username": mention.username,
-                                "is_bot": False,
-                            },
-                        )
-                    )
+                    msg.append(segment)
         else:
             for at in ats:
-                if mention := mentions.get(at.data["user_id"]):
+                user_id = at.data["user_id"]
+                mention = mentions_by_member_openid.get(user_id) or mentions_by_id.get(
+                    user_id
+                )
+                if mention:
                     at.data["username"] = mention.username
-                    at.data["is_bot"] = mention.is_you
+                    at.data["is_bot"] = mention.bot
+                    at.data["is_you"] = mention.is_you
 
         # 引用/聊天记录内容放在最后，避免其中的 @ 提前占位、压掉正文的结构化
         # mentions 与 @全体成员
         if message.msg_elements and (
+            # 递归子元素可能省略 message_type，作为父元素的一部分直接展开
+            nested
             # 103 的 msg_elements 是被引用内容，即使同时带 parallel_message 也要展开
-            message.message_type == 103
+            or message.message_type == 103
             or (
                 message.message_type == 102
                 and not getattr(message, "parallel_message", None)
@@ -845,7 +844,7 @@ class Message(BaseMessage[MessageSegment]):
                     and message.content.strip()
                 ):
                     msg.append(Text("text", {"text": "\n"}))
-                msg.extend(cls.from_qq_message(element))
+                msg.extend(cls.from_qq_message(element, nested=True))
         return msg
 
     def extract_content(self, escape_text: bool = True) -> str:
