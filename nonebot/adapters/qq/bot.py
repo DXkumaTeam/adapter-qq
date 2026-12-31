@@ -66,8 +66,8 @@ from .exception import (
 from .message import (
     Message,
     MessageSegment,
-    _is_you_mention_data,
-    _mention_user_ids,
+    is_you_mention_data,
+    mention_identity_ids,
 )
 from .models import (
     DMS,
@@ -476,8 +476,10 @@ async def _retry_upload_call(
             now = time.monotonic()
             if not _is_retryable_upload_error(e) or now >= deadline:
                 raise
+            delay = max(upload_config.retry_delay, 0)
+            if now + delay >= deadline:
+                raise
             attempt += 1
-            delay = min(max(upload_config.retry_delay, 0), deadline - now)
             log(
                 "DEBUG",
                 f"Upload {operation} failed ({e!r}), "
@@ -585,15 +587,13 @@ async def _check_reply(
             if author
             else set()
         )
-        mention_ids = {
-            value for user in event.mentions or [] for value in _mention_user_ids(user)
-        }
+        mentions = event.mentions or []
         if author_ids:
             # 回复作者与 mentions 里的用户可能分别只带 id / member_openid，
             # 通过同一条 mention 记录把两种标识关联起来
             matched_ids = set(author_ids)
-            for user in event.mentions or []:
-                user_ids = _mention_user_ids(user)
+            for user in mentions:
+                user_ids = mention_identity_ids(user)
                 if author_ids & user_ids:
                     matched_ids |= user_ids
             if mention_id not in matched_ids:
@@ -601,10 +601,14 @@ async def _check_reply(
 
         # 当前 QQ 群引用消息可能不下发 MsgElement.author；这种情况下，引用消息
         # 正文开头的首个用户提及是 QQ 客户端自动添加的回复对象。
-        elif mention_id not in mention_ids:
-            return
+        else:
+            mention_ids = {
+                value for user in mentions for value in mention_identity_ids(user)
+            }
+            if mention_id not in mention_ids:
+                return
 
-        if _is_you_mention_data(mention.data):
+        if is_you_mention_data(mention.data):
             event.to_me = True
         del message[: mention_index + 1]
         if message and message[0].type == "text":
@@ -640,14 +644,10 @@ def _check_at_me(
         event.to_me = True
 
     if isinstance(event, GroupMessageCreateEvent):
-        if event.mentions and any(
-            getattr(user, "is_you", False) for user in event.mentions
-        ):
-            event.to_me = True
         for seg in message:
             if seg.type != "mention_user":
                 continue
-            if _is_you_mention_data(seg.data):
+            if is_you_mention_data(seg.data):
                 seg.data["user_id"] = bot.self_info.id
                 event.to_me = True
 
@@ -655,10 +655,14 @@ def _check_at_me(
 
     def _is_at_me_seg(segment: MessageSegment) -> bool:
         if segment.type == "mention_user":
+            if isinstance(event, GroupMessageCreateEvent):
+                # 嵌套引用/聊天记录里的 mention 没有 is_you，不能只按 user_id
+                # 等于机器人 id 就当成正文 @bot
+                return is_you_mention_data(segment.data)
             return segment.data.get("user_id") == bot.self_info.id
         # group_mention_user 段目前没有生成方，保留兼容旧数据
         if segment.type == "group_mention_user":
-            return segment.data.get("is_you", False)
+            return is_you_mention_data(segment.data)
         return False
 
     message = event.get_message()
@@ -3115,7 +3119,7 @@ class Bot(BaseBot):
                     openid=openid, **kwargs
                 ),
                 semaphore,
-                config,
+                upload_config=config,
             ),
         )
         return await _retry_upload_call(
@@ -3138,13 +3142,13 @@ class Bot(BaseBot):
         data: bytes,
         finish: Callable[..., Awaitable[None]],
         semaphore: asyncio.Semaphore | None = None,
-        upload_config: UploadConfig | None = None,
+        *,
+        upload_config: UploadConfig,
     ) -> None:
-        config = upload_config or UploadConfig()
         async with semaphore or nullcontext():
             await _retry_upload_call(
                 lambda: self.put_upload_part(presigned_url=presigned_url, data=data),
-                upload_config=config,
+                upload_config=upload_config,
                 operation=f"part {index} PUT",
             )
             md5 = hashlib.md5(data).hexdigest()
@@ -3155,7 +3159,7 @@ class Bot(BaseBot):
                     block_size=len(data),
                     md5=md5,
                 ),
-                upload_config=config,
+                upload_config=upload_config,
                 operation=f"part {index} finish",
             )
 
@@ -3630,7 +3634,7 @@ class Bot(BaseBot):
                     group_openid=group_openid, **kwargs
                 ),
                 semaphore,
-                config,
+                upload_config=config,
             ),
         )
         return await _retry_upload_call(

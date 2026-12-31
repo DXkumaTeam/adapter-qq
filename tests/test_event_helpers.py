@@ -51,6 +51,28 @@ def _group_event(
     return type_validate_python(GroupMessageCreateEvent, data)
 
 
+def test_body_leading_at_bot_is_removed():
+    event = _group_event(
+        "<@BOT_MEMBER> hello",
+        [
+            _mention(
+                id="BOT_ID",
+                member_openid="BOT_MEMBER",
+                username="bot",
+                bot=True,
+                is_you=True,
+            )
+        ],
+    )
+    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT_ID", username="bot"))
+
+    _check_at_me(bot, event)
+
+    assert event.to_me is True
+    assert "mention_user" not in [seg.type for seg in event.get_message()]
+    assert event.get_message().extract_plain_text() == "hello"
+
+
 def test_mid_message_at_bot_sets_to_me_without_removing_segment():
     event = _group_event(
         "hello <@BOT_MEMBER> middle <@OTHER_MEMBER>",
@@ -123,3 +145,39 @@ def test_quoted_mention_matching_bot_id_does_not_set_to_me():
         "BOT_MEMBER"
     ]
     assert event.get_message().extract_plain_text() == "hello\nquoted  tail"
+
+
+def test_trailing_quoted_mention_matching_bot_id_is_not_removed():
+    event = _group_event(
+        "hello",
+        [],
+        message_type=103,
+        msg_elements=[{"content": "quoted <@BOT_MEMBER>"}],
+    )
+    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT_MEMBER", username="bot"))
+
+    _check_at_me(bot, event)
+
+    assert event.to_me is False
+    assert [seg.data["user_id"] for seg in event.get_message()["mention_user"]] == [
+        "BOT_MEMBER"
+    ]
+    assert event.get_message().extract_plain_text() == "hello\nquoted "
+
+
+def test_leading_quoted_mention_matching_bot_id_is_not_removed():
+    event = _group_event(
+        "",
+        [],
+        message_type=102,
+        msg_elements=[{"content": "<@BOT_MEMBER>quoted"}],
+    )
+    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT_MEMBER", username="bot"))
+
+    _check_at_me(bot, event)
+
+    assert event.to_me is False
+    assert [seg.data["user_id"] for seg in event.get_message()["mention_user"]] == [
+        "BOT_MEMBER"
+    ]
+    assert event.get_message().extract_plain_text() == "quoted"

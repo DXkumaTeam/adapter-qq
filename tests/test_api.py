@@ -2,13 +2,14 @@ from base64 import b64encode, encodebytes
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+from types import SimpleNamespace
 from typing import Any
 
 from nonebot.compat import model_dump, type_validate_python
 from nonebot.drivers import URL, Request, Response
 import pytest
 
-from nonebot.adapters.qq.bot import MD5_10M_BYTES, Bot
+from nonebot.adapters.qq.bot import MD5_10M_BYTES, Bot, _retry_upload_call
 from nonebot.adapters.qq.config import BotInfo
 from nonebot.adapters.qq.event import (
     C2CMessageCreateEvent,
@@ -1673,12 +1674,7 @@ async def test_40011027_with_auth_false_does_not_refresh():
 
 @pytest.mark.asyncio
 async def test_server_error_retries_with_exponential_backoff_and_cap(monkeypatch):
-    sleeps: list[float] = []
-
-    async def fake_sleep(delay):
-        sleeps.append(delay)
-
-    monkeypatch.setattr("nonebot.adapters.qq.bot.asyncio.sleep", fake_sleep)
+    sleeps = _record_sleeps(monkeypatch)
     monkeypatch.setattr("nonebot.adapters.qq.bot.random.uniform", lambda a, b: 0.25)
     server_error = json.dumps({"err_code": 50000001, "message": "internal error"})
     adapter = TokenRefreshingAdapter(
@@ -1697,12 +1693,7 @@ async def test_server_error_retries_with_exponential_backoff_and_cap(monkeypatch
 
 @pytest.mark.asyncio
 async def test_server_error_retry_reuses_msg_id_and_msg_seq(monkeypatch):
-    sleeps: list[float] = []
-
-    async def fake_sleep(delay):
-        sleeps.append(delay)
-
-    monkeypatch.setattr("nonebot.adapters.qq.bot.asyncio.sleep", fake_sleep)
+    sleeps = _record_sleeps(monkeypatch)
     monkeypatch.setattr("nonebot.adapters.qq.bot.random.uniform", lambda a, b: 0.0)
 
     class FlakyAdapter(CapturingAdapter):
@@ -2708,6 +2699,91 @@ async def test_upload_part_retry_timeout_zero_stops_after_first_failure(monkeypa
     assert put_calls == 1
 
 
+@pytest.mark.asyncio
+async def test_upload_prepare_does_not_retry_http_5xx(monkeypatch):
+    sleeps = _record_sleeps(monkeypatch)
+    adapter = TokenRefreshingAdapter([Response(500, content="server error")])
+    bot = _bot_for_adapter(adapter)
+
+    with pytest.raises(ActionFailed) as exc_info:
+        await bot.post_c2c_upload(
+            openid="USER", file_type=1, file_name="a.png", file_data=b"data"
+        )
+
+    assert exc_info.value.status_code == 500
+    prepare_requests = [
+        request
+        for request in adapter.requests
+        if request.url.path.endswith("/upload_prepare")
+    ]
+    assert len(prepare_requests) == 1
+    assert sleeps == []
+
+
+@pytest.mark.asyncio
+async def test_retry_upload_call_stops_before_deadline(monkeypatch):
+    now = 0.0
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        nonlocal now
+        sleeps.append(delay)
+        now += delay
+
+    calls = 0
+
+    async def fail() -> None:
+        nonlocal calls
+        calls += 1
+        raise NetworkError("upload disconnected")
+
+    monkeypatch.setattr(
+        "nonebot.adapters.qq.bot.time",
+        SimpleNamespace(monotonic=lambda: now),
+    )
+    monkeypatch.setattr("nonebot.adapters.qq.bot.asyncio.sleep", fake_sleep)
+
+    with pytest.raises(NetworkError):
+        await _retry_upload_call(
+            fail,
+            upload_config=UploadConfig(retry_timeout=5, retry_delay=1),
+            operation="test",
+        )
+
+    assert calls == 5
+    assert sleeps == [1, 1, 1, 1]
+
+
+@pytest.mark.asyncio
+async def test_retry_upload_call_skips_wait_when_delay_exceeds_timeout(monkeypatch):
+    sleeps: list[float] = []
+    calls = 0
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    async def fail() -> None:
+        nonlocal calls
+        calls += 1
+        raise NetworkError("upload disconnected")
+
+    monkeypatch.setattr(
+        "nonebot.adapters.qq.bot.time",
+        SimpleNamespace(monotonic=lambda: 0.0),
+    )
+    monkeypatch.setattr("nonebot.adapters.qq.bot.asyncio.sleep", fake_sleep)
+
+    with pytest.raises(NetworkError):
+        await _retry_upload_call(
+            fail,
+            upload_config=UploadConfig(retry_timeout=1, retry_delay=3),
+            operation="test",
+        )
+
+    assert calls == 1
+    assert sleeps == []
+
+
 def test_upload_config_defaults_follow_documentation():
     default_config = UploadConfig()
     assert default_config.concurrency == 1
@@ -2739,6 +2815,27 @@ def test_upload_config_defaults_follow_documentation():
     assert partial_prepare.upload_config.concurrency == 2
     assert partial_prepare.upload_config.retry_timeout == 300
     assert partial_prepare.upload_config.retry_delay == 1
+
+    group_prepare = type_validate_python(
+        PostGroupFilesPrepareReturn,
+        {"upload_id": "UPLOAD", "block_size": "5", "parts": []},
+    )
+    assert group_prepare.upload_config.concurrency == 1
+    assert group_prepare.upload_config.retry_timeout == 300
+    assert group_prepare.upload_config.retry_delay == 1
+
+    partial_group_prepare = type_validate_python(
+        PostGroupFilesPrepareReturn,
+        {
+            "upload_id": "UPLOAD",
+            "block_size": "5",
+            "parts": [],
+            "upload_config": {"retry_timeout": 10},
+        },
+    )
+    assert partial_group_prepare.upload_config.concurrency == 1
+    assert partial_group_prepare.upload_config.retry_timeout == 10
+    assert partial_group_prepare.upload_config.retry_delay == 1
 
 
 @pytest.mark.asyncio
