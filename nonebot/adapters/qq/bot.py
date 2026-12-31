@@ -3,6 +3,7 @@ from base64 import b64decode, b64encode
 import binascii
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -525,33 +526,27 @@ async def _check_reply(
     else:
         if event.message_type != 103 or not event.msg_elements:
             return
-        prefix = "ref_msg_idx="
-        ref_msg_idx = (
-            next(
-                (
-                    value.removeprefix(prefix)
-                    for value in event.message_scene.ext
-                    if value.startswith(prefix)
-                ),
-                None,
-            )
-            if event.message_scene
-            else None
-        )
+        ref_msg_idx = event.message_scene.ref_msg_idx if event.message_scene else None
         if not ref_msg_idx:
             return
-        # 文档示例的 ref_msg_idx 可能是 TMP_ 前缀，且 msg_elements 元素不带
-        # msg_idx；此时退回到首个元素，避免引用内容整体丢失。
         event.reply = next(
             (
                 element
                 for element in event.msg_elements
                 if element.msg_idx == ref_msg_idx
             ),
-            event.msg_elements[0],
+            None,
         )
-        if not event.reply:
-            return
+        if event.reply is None:
+            # 嵌套引用可能只返回一条不含 msg_idx 的摘要（如文档示例的 TMP_ 索引）；
+            # 仅当单元素且自身无 msg_idx 时采用摘要，避免误用其他消息。
+            if len(event.msg_elements) != 1:
+                return
+            summary = event.msg_elements[0]
+            if summary.msg_idx is not None:
+                return
+            event.reply = deepcopy(summary)
+            event.reply.msg_idx = ref_msg_idx
         if (
             event.reply.author
             and event.reply.author.bot
@@ -1488,41 +1483,21 @@ class Bot(BaseBot):
             )
         elif isinstance(event, C2CMessageCreateEvent):
             event._reply_seq += 1
-            ref_idx = None
-            if event.message_scene:
-                ref_idx = next(
-                    (
-                        ext.partition("=")[-1]
-                        for ext in event.message_scene.ext
-                        if ext.startswith("msg_idx=")
-                    ),
-                    "",
-                )
             return await self.send_to_c2c(
                 openid=event.author.user_openid,
                 message=message,
                 msg_id=event.id,
                 msg_seq=event._reply_seq,
-                msg_ref_id=ref_idx,
+                msg_ref_id=event.message_scene.msg_idx if event.message_scene else None,
             )
         elif isinstance(event, GroupMessageCreateEvent):
             event._reply_seq += 1
-            ref_idx = None
-            if event.message_scene:
-                ref_idx = next(
-                    (
-                        ext.partition("=")[-1]
-                        for ext in event.message_scene.ext
-                        if ext.startswith("msg_idx=")
-                    ),
-                    "",
-                )
             return await self.send_to_group(
                 group_openid=event.group_openid,
                 message=message,
                 msg_id=event.id,
                 msg_seq=event._reply_seq,
-                msg_ref_id=ref_idx,
+                msg_ref_id=event.message_scene.msg_idx if event.message_scene else None,
             )
         elif isinstance(event, (GroupMsgReceiveEvent, GroupBotRecvScopeChangeEvent)):
             # 最新群消息接口文档的 event_id 支持列表仅列 INTERACTION_CREATE、

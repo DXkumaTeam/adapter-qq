@@ -7,7 +7,7 @@ import pytest
 from nonebot.adapters.qq import Adapter
 from nonebot.adapters.qq.bot import _check_reply
 from nonebot.adapters.qq.event import GroupMessageCreateEvent
-from nonebot.adapters.qq.models import Dispatch
+from nonebot.adapters.qq.models import Dispatch, QQReplyMessage
 
 
 def create_event(
@@ -67,6 +67,27 @@ async def test_group_reply_removes_automatic_mention():
 
 
 @pytest.mark.asyncio
+async def test_group_reply_with_unindexed_summary():
+    event = create_event(content="zssm")
+    event.msg_elements = [QQReplyMessage(content="嵌套引用摘要")]
+    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+
+    await _check_reply(bot, event)
+
+    assert event.reply is not None
+    assert event.reply.content == "嵌套引用摘要"
+    assert event.reply.msg_idx == "REFIDX_REPLY="
+    assert event.msg_elements[0].msg_idx is None
+
+
+def test_message_scene_indices():
+    scene = create_event().message_scene
+    assert scene is not None
+    assert scene.msg_idx == "REFIDX_CURRENT="
+    assert scene.ref_msg_idx == "REFIDX_REPLY="
+
+
+@pytest.mark.asyncio
 async def test_group_reply_falls_back_to_first_element_for_tmp_reference():
     # 文档示例 3：ref_msg_idx 为 TMP_，msg_elements 元素不带 msg_idx
     event = create_event(ref_msg_idx="TMP_xxxxxxxx")
@@ -78,6 +99,20 @@ async def test_group_reply_falls_back_to_first_element_for_tmp_reference():
 
     assert event.reply is not None
     assert event.reply.content == "都登不上"
+    assert event.reply.msg_idx == "TMP_xxxxxxxx"
+    assert event.msg_elements[0].msg_idx is None
+
+
+@pytest.mark.asyncio
+async def test_group_reply_requires_matching_reference_index():
+    event = create_event(ref_msg_idx="REFIDX_OTHER=")
+    original_message = event.get_message().copy()
+    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+
+    await _check_reply(bot, event)
+
+    assert event.reply is None
+    assert event.get_message() == original_message
 
 
 @pytest.mark.asyncio
