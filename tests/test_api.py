@@ -96,7 +96,7 @@ def _bot_for_adapter(adapter: CapturingAdapter) -> Bot:
 class TokenRefreshingAdapter(CapturingAdapter):
     """鉴权接口返回递增 token，API 响应按给定顺序回放。"""
 
-    def __init__(self, api_responses: list[Response] | None = None):
+    def __init__(self, api_responses: list[Response | Exception] | None = None):
         super().__init__()
         self.api_responses = list(api_responses or [])
         self.api_calls = 0
@@ -117,7 +117,10 @@ class TokenRefreshingAdapter(CapturingAdapter):
         self.api_calls += 1
         self.api_auth_headers.append(request.headers.get("Authorization", ""))
         if self.api_responses:
-            return self.api_responses.pop(0)
+            response = self.api_responses.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            return response
         return Response(200, content=json.dumps({"id": "OK"}))
 
 
@@ -136,6 +139,15 @@ CHANNEL_RESPONSE = {
     "sub_type": 0,
     "position": 1,
 }
+
+
+def _upload_prepare_response() -> dict[str, Any]:
+    return {
+        "upload_id": "UPLOAD",
+        "block_size": "5",
+        "parts": [{"index": 0, "presigned_url": "https://upload/part"}],
+        "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
+    }
 
 
 @pytest.mark.asyncio
@@ -2520,6 +2532,195 @@ def test_handle_response_empty_2xx_returns_none():
     bot, _ = create_bot()
 
     assert bot._handle_response(Response(204)) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_code", [40093001, 850027])
+async def test_c2c_upload_prepare_retries_retryable_errors(monkeypatch, error_code):
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr("nonebot.adapters.qq.bot.asyncio.sleep", fake_sleep)
+    adapter = TokenRefreshingAdapter(
+        [
+            Response(200, content=json.dumps({"err_code": error_code})),
+            Response(200, content=json.dumps(_upload_prepare_response())),
+            Response(200),
+            Response(200),
+            Response(200, content=json.dumps({"file_uuid": "FILE"})),
+        ]
+    )
+    bot = _bot_for_adapter(adapter)
+
+    result = await bot.post_c2c_upload(
+        openid="USER", file_type=1, file_name="a.png", file_data=b"data"
+    )
+
+    assert result.file_uuid == "FILE"
+    prepare_requests = [
+        request
+        for request in adapter.requests
+        if request.url.path.endswith("/upload_prepare")
+    ]
+    assert len(prepare_requests) == 2
+    assert sleeps == [1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_code", [40093001, 850027])
+async def test_upload_part_finish_retries_retryable_errors(monkeypatch, error_code):
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr("nonebot.adapters.qq.bot.asyncio.sleep", fake_sleep)
+    adapter = TokenRefreshingAdapter(
+        [
+            Response(200, content=json.dumps(_upload_prepare_response())),
+            Response(200),
+            Response(200, content=json.dumps({"err_code": error_code})),
+            Response(200),
+            Response(200, content=json.dumps({"file_uuid": "FILE"})),
+        ]
+    )
+    bot = _bot_for_adapter(adapter)
+
+    result = await bot.post_c2c_upload(
+        openid="USER", file_type=1, file_name="a.png", file_data=b"data"
+    )
+
+    assert result.file_uuid == "FILE"
+    finish_requests = [
+        request
+        for request in adapter.requests
+        if request.url.path.endswith("/upload_part_finish")
+    ]
+    assert len(finish_requests) == 2
+    assert sleeps == [1]
+
+
+@pytest.mark.asyncio
+async def test_group_upload_retries_prepare_and_files_merge(monkeypatch):
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr("nonebot.adapters.qq.bot.asyncio.sleep", fake_sleep)
+    adapter = TokenRefreshingAdapter(
+        [
+            Response(200, content=json.dumps({"err_code": 40093001})),
+            Response(200, content=json.dumps(_upload_prepare_response())),
+            Response(200),
+            Response(200),
+            Response(200, content=json.dumps({"err_code": 850027})),
+            Response(200, content=json.dumps({"file_uuid": "GROUP_FILE"})),
+        ]
+    )
+    bot = _bot_for_adapter(adapter)
+
+    result = await bot.post_group_upload(
+        group_openid="GROUP", file_type=1, file_name="a.png", file_data=b"data"
+    )
+
+    assert result.file_uuid == "GROUP_FILE"
+    prepare_requests = [
+        request
+        for request in adapter.requests
+        if request.url.path.endswith("/groups/GROUP/upload_prepare")
+    ]
+    files_requests = [
+        request
+        for request in adapter.requests
+        if request.url.path.endswith("/groups/GROUP/files")
+    ]
+    assert len(prepare_requests) == 2
+    assert len(files_requests) == 2
+    assert sleeps == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_upload_part_put_retries_network_error(monkeypatch):
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr("nonebot.adapters.qq.bot.asyncio.sleep", fake_sleep)
+    adapter = TokenRefreshingAdapter(
+        [
+            Response(200, content=json.dumps(_upload_prepare_response())),
+            NetworkError("upload disconnected"),
+            Response(200),
+            Response(200),
+            Response(200, content=json.dumps({"file_uuid": "FILE"})),
+        ]
+    )
+    bot = _bot_for_adapter(adapter)
+
+    result = await bot.post_c2c_upload(
+        openid="USER", file_type=1, file_name="a.png", file_data=b"data"
+    )
+
+    assert result.file_uuid == "FILE"
+    put_requests = [request for request in adapter.requests if request.method == "PUT"]
+    assert len(put_requests) == 2
+    assert sleeps == [1]
+
+
+@pytest.mark.asyncio
+async def test_upload_prepare_does_not_retry_non_retryable_error(monkeypatch):
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr("nonebot.adapters.qq.bot.asyncio.sleep", fake_sleep)
+    adapter = TokenRefreshingAdapter(
+        [Response(200, content=json.dumps({"err_code": 850019}))]
+    )
+    bot = _bot_for_adapter(adapter)
+
+    with pytest.raises(ActionFailed) as exc_info:
+        await bot.post_c2c_upload(
+            openid="USER", file_type=1, file_name="a.png", file_data=b"data"
+        )
+
+    assert exc_info.value.code == 850019
+    assert len(adapter.requests) == 2
+    assert sleeps == []
+
+
+@pytest.mark.asyncio
+async def test_upload_part_retry_timeout_zero_stops_after_first_failure(monkeypatch):
+    bot, _ = create_bot()
+    put_calls = 0
+
+    async def fail_put(*, presigned_url: str, data: bytes) -> None:
+        nonlocal put_calls
+        put_calls += 1
+        raise NetworkError("upload disconnected")
+
+    async def finish(**kwargs: Any) -> None:
+        raise AssertionError
+
+    monkeypatch.setattr(bot, "put_upload_part", fail_put)
+
+    with pytest.raises(NetworkError):
+        await bot._upload_part(
+            "UPLOAD",
+            0,
+            "https://upload/part",
+            b"data",
+            finish,
+            retry_timeout=0,
+            retry_delay=1,
+        )
+
+    assert put_calls == 1
 
 
 @pytest.mark.asyncio

@@ -14,7 +14,9 @@ def create_event(
     *,
     content: str | None = None,
     mention_id: str = "REPLIED_USER",
+    mention_user_id: str | None = None,
     mention_is_you: bool = False,
+    mention_is_bot: bool = False,
     ref_msg_idx: str | None = "REFIDX_REPLY=",
     reply_author: dict | None = None,
 ) -> GroupMessageCreateEvent:
@@ -25,9 +27,10 @@ def create_event(
     data["content"] = (
         f' <qqbot-at-user id="{mention_id}" /> zssm' if content is None else content
     )
-    data["mentions"][0]["id"] = mention_id
+    data["mentions"][0]["id"] = mention_user_id or mention_id
     data["mentions"][0]["member_openid"] = mention_id
     data["mentions"][0]["is_you"] = mention_is_you
+    data["mentions"][0]["bot"] = mention_is_bot
     ext = ["msg_idx=REFIDX_CURRENT=", "auth_token=test"]
     if ref_msg_idx:
         ext.insert(0, f"ref_msg_idx={ref_msg_idx}")
@@ -104,6 +107,37 @@ async def test_group_reply_to_bot_remains_to_me():
     await _check_reply(bot, event)
 
     assert event.to_me is True
+    assert event.get_message().extract_plain_text() == "zssm\n都登不上"
+
+
+@pytest.mark.asyncio
+async def test_group_reply_matches_mention_by_member_openid():
+    event = create_event(
+        mention_id="MEMBER_OPENID",
+        mention_user_id="USER_ID",
+        mention_is_bot=True,
+    )
+    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+
+    await _check_reply(bot, event)
+
+    assert event.to_me is False
+    assert event.get_message().extract_plain_text() == "zssm\n都登不上"
+
+
+@pytest.mark.asyncio
+async def test_group_reply_to_other_bot_is_not_to_me():
+    event = create_event(
+        mention_id="OTHER_BOT_MEMBER",
+        mention_user_id="OTHER_BOT_ID",
+        mention_is_bot=True,
+        mention_is_you=False,
+    )
+    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT", username="bot"))
+
+    await _check_reply(bot, event)
+
+    assert event.to_me is False
     assert event.get_message().extract_plain_text() == "zssm\n都登不上"
 
 

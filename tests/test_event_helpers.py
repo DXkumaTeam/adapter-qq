@@ -1,0 +1,99 @@
+from types import SimpleNamespace
+
+from nonebot.compat import type_validate_python
+
+from nonebot.adapters.qq.bot import _check_at_me
+from nonebot.adapters.qq.event import GroupMessageCreateEvent
+
+
+def _mention(
+    *,
+    id: str,
+    member_openid: str,
+    username: str,
+    bot: bool,
+    is_you: bool,
+) -> dict:
+    return {
+        "scope": "single",
+        "bot": bot,
+        "id": id,
+        "is_you": is_you,
+        "member_openid": member_openid,
+        "username": username,
+    }
+
+
+def _group_event(content: str, mentions: list[dict]) -> GroupMessageCreateEvent:
+    return type_validate_python(
+        GroupMessageCreateEvent,
+        {
+            "id": "1",
+            "content": content,
+            "timestamp": "2026-08-05T12:51:27+08:00",
+            "author": {
+                "id": "SENDER",
+                "member_openid": "SENDER",
+                "username": "sender",
+                "bot": False,
+            },
+            "group_openid": "GROUP",
+            "mentions": mentions,
+        },
+    )
+
+
+def test_mid_message_at_bot_sets_to_me_without_removing_segment():
+    event = _group_event(
+        "hello <@BOT_MEMBER> middle <@OTHER_MEMBER>",
+        [
+            _mention(
+                id="BOT_ID",
+                member_openid="BOT_MEMBER",
+                username="bot",
+                bot=True,
+                is_you=True,
+            ),
+            _mention(
+                id="OTHER_ID",
+                member_openid="OTHER_MEMBER",
+                username="other bot",
+                bot=True,
+                is_you=False,
+            ),
+        ],
+    )
+    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT_ID", username="bot"))
+
+    _check_at_me(bot, event)
+
+    assert event.to_me is True
+    assert [seg.data["user_id"] for seg in event.get_message()["mention_user"]] == [
+        "BOT_ID",
+        "OTHER_MEMBER",
+    ]
+    assert event.get_message().extract_plain_text() == "hello  middle "
+
+
+def test_other_bot_mention_does_not_set_to_me_or_get_rewritten():
+    event = _group_event(
+        "hi <@OTHER_MEMBER>",
+        [
+            _mention(
+                id="OTHER_ID",
+                member_openid="OTHER_MEMBER",
+                username="other bot",
+                bot=True,
+                is_you=False,
+            )
+        ],
+    )
+    bot = SimpleNamespace(self_info=SimpleNamespace(id="BOT_ID", username="bot"))
+
+    _check_at_me(bot, event)
+
+    assert event.to_me is False
+    assert [seg.data["user_id"] for seg in event.get_message()["mention_user"]] == [
+        "OTHER_MEMBER"
+    ]
+    assert "hi " in event.get_message().extract_plain_text()

@@ -116,6 +116,58 @@ def test_from_qq_message_still_handles_mention_user():
     assert len(ats) == 1
     assert ats[0].data["user_id"] == "123"
     assert ats[0].data["username"] == "alice"
+    assert ats[0].data["is_bot"] is False
+    assert ats[0].data["is_you"] is False
+
+
+def test_from_qq_message_matches_mention_by_member_openid():
+    message = _qq_message(
+        '<qqbot-at-user id="MEMBER_OPENID" /> hello',
+        mentions=[
+            GroupMentionUser(
+                scope="single",
+                bot=True,
+                id="USER_ID",
+                is_you=False,
+                member_openid="MEMBER_OPENID",
+                username="other bot",
+            )
+        ],
+    )
+
+    result = Message.from_qq_message(message)
+
+    ats = result["mention_user"]
+    assert len(ats) == 1
+    assert ats[0].data["user_id"] == "MEMBER_OPENID"
+    assert ats[0].data["username"] == "other bot"
+    assert ats[0].data["is_bot"] is True
+    assert ats[0].data["is_you"] is False
+
+
+def test_from_qq_message_synthesizes_mention_with_bot_and_you_flags():
+    message = _qq_message(
+        "hi",
+        mentions=[
+            GroupMentionUser(
+                scope="single",
+                bot=True,
+                id="USER_ID",
+                is_you=True,
+                member_openid="MEMBER_OPENID",
+                username="self bot",
+            )
+        ],
+    )
+
+    result = Message.from_qq_message(message)
+
+    ats = result["mention_user"]
+    assert len(ats) == 1
+    assert ats[0].data["user_id"] == "MEMBER_OPENID"
+    assert ats[0].data["username"] == "self bot"
+    assert ats[0].data["is_bot"] is True
+    assert ats[0].data["is_you"] is True
 
 
 def test_from_qq_message_accepts_mention_everyone_with_is_you_false():
@@ -341,6 +393,32 @@ def test_parallel_message_nodes_are_flattened():
     assert "".join(seg.data["text"] for seg in result["text"]) == "a\nb"
 
 
+def test_parallel_message_node_nested_elements_are_flattened():
+    message = QQMessage(
+        id="1",
+        content="",
+        timestamp="2024-01-01T00:00:00+00:00",
+        message_type=101,
+        parallel_message={
+            "msg_nodes": [
+                {
+                    "content": "node",
+                    "msg_elements": [
+                        {
+                            "content": "inner",
+                            "msg_elements": [{"content": "deep"}],
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert result.extract_plain_text() == "nodeinnerdeep"
+
+
 def test_chat_record_elements_are_flattened():
     message = QQMessage(
         id="1",
@@ -413,6 +491,31 @@ def test_nested_chat_record_elements_are_flattened():
     result = Message.from_qq_message(message)
 
     assert "".join(seg.data["text"] for seg in result["text"]) == "outernested"
+
+
+def test_deeply_nested_elements_without_message_type_are_flattened():
+    message = QQMessage(
+        id="1",
+        content="",
+        timestamp="2024-01-01T00:00:00+00:00",
+        message_type=102,
+        msg_elements=[
+            {
+                "message_type": 102,
+                "content": "outer",
+                "msg_elements": [
+                    {
+                        "content": "inner",
+                        "msg_elements": [{"content": "deep"}],
+                    }
+                ],
+            }
+        ],
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert result.extract_plain_text() == "outerinnerdeep"
 
 
 def test_ark_data_is_not_plain_content():
