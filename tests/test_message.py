@@ -472,6 +472,44 @@ def test_nested_element_without_message_type_expands_parallel_message():
     assert result.extract_plain_text() == "a\nb"
 
 
+def test_nested_empty_parallel_message_falls_back_to_msg_elements():
+    message = QQMessage(
+        id="1",
+        content="",
+        timestamp="2024-01-01T00:00:00+00:00",
+        message_type=102,
+        msg_elements=[
+            {
+                "parallel_message": {"msg_nodes": []},
+                "msg_elements": [{"content": "fallback"}],
+            }
+        ],
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert result.extract_plain_text() == "fallback"
+
+
+def test_nested_parallel_message_does_not_expand_msg_elements_twice():
+    message = QQMessage(
+        id="1",
+        content="",
+        timestamp="2024-01-01T00:00:00+00:00",
+        message_type=102,
+        msg_elements=[
+            {
+                "parallel_message": {"msg_nodes": [{"content": "node"}]},
+                "msg_elements": [{"content": "extra"}],
+            }
+        ],
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert result.extract_plain_text() == "node"
+
+
 def test_chat_record_elements_are_flattened():
     message = QQMessage(
         id="1",
