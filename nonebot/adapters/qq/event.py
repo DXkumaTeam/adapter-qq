@@ -427,6 +427,16 @@ class QQMessageEvent(MessageEvent, QQMessage):
     reply: QQReplyMessage | None = None
     _reply_seq: int = 0
 
+    @property
+    def scene_msg_idx(self) -> str | None:
+        """当前消息在 message_scene 中的引用索引。"""
+        return self.message_scene.msg_idx if self.message_scene else None
+
+    @property
+    def scene_ref_msg_idx(self) -> str | None:
+        """当前消息所引用的原消息在 message_scene 中的索引。"""
+        return self.message_scene.ref_msg_idx if self.message_scene else None
+
     @override
     def get_message(self) -> Message:
         if not hasattr(self, "message"):
