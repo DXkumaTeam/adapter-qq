@@ -3661,10 +3661,37 @@ async def test_upload_parts_treats_zero_concurrency_as_one():
     seen: list[int] = []
 
     async def make_part(index, url, data, semaphore, config):
-        seen.append(index)
+        async with semaphore:
+            seen.append(index)
 
     await asyncio.wait_for(bot._upload_parts(prepare, b"ab", make_part), timeout=1)
     assert seen == [0]
+
+
+@pytest.mark.asyncio
+async def test_upload_parts_accepts_shorter_last_chunk_from_default_block_size():
+    bot, _ = create_bot()
+    prepare = type_validate_python(
+        PostC2CFilesPrepareReturn,
+        {
+            "upload_id": "UPLOAD",
+            "block_size": "4",
+            "parts": [
+                {"index": 0, "presigned_url": "https://upload/0"},
+                {"index": 1, "presigned_url": "https://upload/1"},
+                {"index": 2, "presigned_url": "https://upload/2"},
+            ],
+            "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
+        },
+    )
+    seen: dict[int, bytes] = {}
+
+    async def make_part(index, url, data, semaphore, config):
+        seen[index] = data
+
+    await bot._upload_parts(prepare, b"abcdefghij", make_part)
+
+    assert seen == {0: b"abcd", 1: b"efgh", 2: b"ij"}
 
 
 @pytest.mark.asyncio
@@ -3813,6 +3840,26 @@ async def test_guild_post_messages_requires_content_field(method_name):
         await sender(**kwargs)
     with pytest.raises(ValueError, match="至少需要一个内容字段"):
         await sender(content="  ", **kwargs)
+    with pytest.raises(ValueError, match="至少需要一个内容字段"):
+        await sender(image="", **kwargs)
+    with pytest.raises(ValueError, match="至少需要一个内容字段"):
+        await sender(file_image=b"", **kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    [
+        MessageSegment.image(""),
+        MessageSegment.image("  "),
+        MessageSegment.file_image(b""),
+    ],
+)
+async def test_guild_send_rejects_empty_media_content(message):
+    bot, _ = create_bot(GUILD_MESSAGE_RESPONSE)
+
+    with pytest.raises(MessageSegmentConflict, match="至少需要一个内容字段"):
+        await bot.send_to_channel(channel_id="CHANNEL", message=message)
 
 
 def test_handle_response_falls_back_to_code_when_err_code_is_null():

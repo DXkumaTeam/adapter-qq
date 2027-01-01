@@ -909,9 +909,9 @@ async def test_session_start_limiter_consume_refreshes_after_reset(fake_clock):
     fake_clock.now = 2.0
     limiter.consume(permit)
 
-    assert limiter.remaining == 2
-    assert await limiter.acquire()
     assert limiter.remaining == 1
+    assert await limiter.acquire()
+    assert limiter.remaining == 0
 
 
 @pytest.mark.asyncio

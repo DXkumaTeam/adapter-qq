@@ -747,6 +747,25 @@ def test_top_level_102_parallel_message_is_expanded():
     assert result.extract_plain_text() == "a\nb"
 
 
+def test_top_level_102_content_precedes_parallel_message():
+    message = QQMessage(
+        id="1",
+        content="聊天记录",
+        timestamp="2024-01-01T00:00:00+00:00",
+        message_type=102,
+        parallel_message={
+            "msg_nodes": [
+                {"message_type": 0, "content": "a"},
+                {"message_type": 0, "content": "b"},
+            ]
+        },
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert result.extract_plain_text() == "聊天记录a\nb"
+
+
 def test_top_level_102_empty_parallel_message_falls_back_to_msg_elements():
     message = QQMessage(
         id="1",
