@@ -1,5 +1,5 @@
 from datetime import datetime, time, timedelta, timezone
-from typing import Any, Literal, TypeAlias
+from typing import Any, Literal, TypeAlias, TypeVar
 from urllib.parse import urlparse
 
 from nonebot.compat import PYDANTIC_V2, ConfigDict, field_validator
@@ -492,20 +492,39 @@ class SubscribeMsgTemplateResult(BaseModel):
     update_ts: int | None = None
 
 
+_GroupIdT = TypeVar("_GroupIdT")
+
+
+def _normalize_group_sources(
+    group_openids: list[str] | None,
+    group_ids: list[_GroupIdT] | None,
+) -> tuple[list[str] | None, list[_GroupIdT] | None]:
+    """把空列表视为未传，并校验 group_openids/group_ids 二选一与数量上限。"""
+    group_openids = group_openids or None
+    group_ids = group_ids or None
+    if (group_openids is None) == (group_ids is None):
+        raise ValueError("group_openids 与 group_ids 必须二选一")
+    group_count = len(group_openids) if group_openids else len(group_ids or [])
+    if group_count > 100:
+        raise ValueError("group_openids/group_ids 最多 100 个")
+    return group_openids, group_ids
+
+
 class GroupAction(BaseModel):
     op: Literal["add", "del"]
     group_openids: list[str] | None = None
     group_ids: list[int | str] | None = None
 
+    @field_validator("group_openids", "group_ids", mode="before")
+    @classmethod
+    def normalize_empty_group_list(cls, v: Any):
+        if isinstance(v, list) and not v:
+            return None
+        return v
+
     @after_model_validator
     def check_groups(self):
-        has_openids = bool(self.group_openids)
-        has_ids = bool(self.group_ids)
-        if has_openids == has_ids:
-            raise ValueError("group_openids 与 group_ids 必须二选一")
-        groups = self.group_openids or self.group_ids or []
-        if len(groups) > 100:
-            raise ValueError("group_openids/group_ids 最多 100 个")
+        _normalize_group_sources(self.group_openids, self.group_ids)
         return self
 
 
