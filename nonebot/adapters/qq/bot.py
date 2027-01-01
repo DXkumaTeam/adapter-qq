@@ -1382,13 +1382,15 @@ class Bot(BaseBot):
         # 频道的发送字段表未列 keyboard，这里保留透传兼容
         for key in _UNSUPPORTED_SEGMENTS_BY_TARGET["guild"]:
             kwargs.pop(key, None)
+        has_image = any(seg.data["url"].strip() for seg in message["image"])
+        has_file_image = any(seg.data["content"] for seg in message["file_image"])
         if not (
             kwargs.get("content")
             or kwargs.get("embed")
             or kwargs.get("ark")
             or kwargs.get("markdown")
-            or message["image"]
-            or message["file_image"]
+            or has_image
+            or has_file_image
         ):
             raise MessageSegmentConflict("子频道/DMS 消息至少需要一个内容字段")
         return message, kwargs
@@ -2346,12 +2348,16 @@ class Bot(BaseBot):
         file_image: bytes | IO[bytes] | None,
         markdown: MessageMarkdown | None,
     ) -> None:
+        has_image = image is not None and bool(image.strip())
+        has_file_image = file_image is not None and not (
+            isinstance(file_image, bytes) and not file_image
+        )
         if not (
             (content is not None and content.strip())
             or embed is not None
             or ark is not None
-            or image is not None
-            or file_image is not None
+            or has_image
+            or has_file_image
             or markdown is not None
         ):
             raise ValueError("子频道/DMS 消息至少需要一个内容字段")
@@ -3301,14 +3307,13 @@ class Bot(BaseBot):
                 ) from exc
             if size <= 0:
                 raise ValueError(f"上传分片 {part.index} 的 block_size 必须大于 0")
-            chunks.append(
-                (
-                    part.index,
-                    part.presigned_url,
-                    file_data[offset : offset + size],
+            chunk = file_data[offset : offset + size]
+            if not chunk:
+                raise ValueError(
+                    f"上传分片数量或总大小与文件大小 {len(file_data)} 不一致"
                 )
-            )
-            offset += size
+            chunks.append((part.index, part.presigned_url, chunk))
+            offset += len(chunk)
         if offset != len(file_data):
             raise ValueError(
                 f"上传分片总大小 {offset} 与文件大小 {len(file_data)} 不一致"

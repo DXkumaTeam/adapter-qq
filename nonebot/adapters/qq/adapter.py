@@ -216,6 +216,9 @@ class _SessionStartLimiter:
         permit.state = "consumed"
         self._pending.discard(permit)
         self._refresh_remaining(time.monotonic())
+        # 跨 reset 周期消费的许可在旧周期扣过配额，新周期需重新扣减
+        if permit.cycle != self._cycle and self.remaining > 0:
+            self.remaining -= 1
         self._wake_waiters()
 
     async def release(self, permit: _SessionPermit) -> None:
@@ -826,7 +829,11 @@ class Adapter(BaseAdapter):
         except (TypeError, ValueError):
             log("WARNING", "Signature timestamp is not an integer")
             return Response(403, content="Invalid signature timestamp")
-        if abs(time.time() - timestamp_value) > WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS:
+        now = time.time()
+        if (
+            timestamp_value < now - WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS
+            or timestamp_value > now + WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS
+        ):
             log("WARNING", "Signature timestamp is outside tolerance")
             return Response(403, content="Invalid signature timestamp")
 

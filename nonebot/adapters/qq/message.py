@@ -784,11 +784,14 @@ class Message(BaseMessage[MessageSegment]):
         #         "message": message.msg_elements[0]
         #     }))
         parallel_message = message.parallel_message
-        parallel_expanded = False
-        if parallel_message is not None and (
+        expand_parallel = parallel_message is not None and (
             message.message_type in (101, 102)
             or (expand_children and message.message_type is None)
-        ):
+        )
+        parallel_expanded = False
+
+        def extend_parallel() -> bool:
+            assert parallel_message is not None
             before_count = len(msg)
             for index, node in enumerate(parallel_message.msg_nodes):
                 if index and node.content:
@@ -798,10 +801,16 @@ class Message(BaseMessage[MessageSegment]):
                 )
                 for element in node.msg_elements or []:
                     msg.extend(cls._from_qq_message(element, expand_children=True))
-            parallel_expanded = len(msg) > before_count
+            return len(msg) > before_count
+
+        # 102 聊天记录与 msg_elements 路径一致，先放正文再放并行记录内容
+        if expand_parallel and message.message_type != 102:
+            parallel_expanded = extend_parallel()
         cls._extend_qq_content(
             msg, message.content, message.attachments, message.ark_data
         )
+        if expand_parallel and message.message_type == 102:
+            parallel_expanded = extend_parallel()
 
         group_mentions: list[GroupMentionUser] = []
         mentions_everyone = False

@@ -116,6 +116,18 @@ def test_webhook_signature_accepts_fresh_signature():
     assert adapter._check_signature(bot, _webhook_request(adapter, bot)) is None
 
 
+def test_webhook_signature_rejects_huge_timestamp_without_overflow():
+    adapter = Adapter.__new__(Adapter)
+    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+
+    response = adapter._check_signature(
+        bot, _webhook_request(adapter, bot, timestamp="9" * 400)
+    )
+
+    assert response is not None
+    assert response.status_code == 403
+
+
 def test_webhook_signature_rejects_stale_timestamp():
     adapter = Adapter.__new__(Adapter)
     bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
