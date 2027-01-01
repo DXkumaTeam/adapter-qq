@@ -62,6 +62,7 @@ from .exception import (
     NetworkError,
     RateLimitException,
     UnauthorizedException,
+    get_error_code,
     get_trace_id,
     parse_json_body_with_error,
 )
@@ -276,6 +277,31 @@ _MEDIA_SEGMENT_TYPES = (
     "file_file",
 )
 
+# _extract_send_message 对每个字段只取最后一段；默认拦截普通消息的独占字段，
+# markdown 由 _merge_markdown_with_tags 合并或单独校验
+_DEFAULT_DUPLICATE_SEGMENT_TYPES = (
+    "embed",
+    "ark",
+    "ark_data",
+    "reference",
+    "keyboard",
+    "card",
+    "input_notify",
+    "stream",
+    "prompt_keyboard",
+    "action_button",
+)
+_GUILD_DUPLICATE_SEGMENT_TYPES = (
+    "embed",
+    "ark",
+    "ark_data",
+    "reference",
+    "keyboard",
+    "markdown",
+    "image",
+    "file_image",
+)
+
 
 def _stringify(value: Any) -> str:
     if isinstance(value, IntEnum):
@@ -431,6 +457,36 @@ def _validate_file_upload(
     )
 
 
+def _slice_upload_parts(
+    prepare: PostC2CFilesPrepareReturn | PostGroupFilesPrepareReturn,
+    file_data: bytes,
+) -> list[tuple[int, str, bytes]]:
+    """校验分片 index/block_size/总大小并按顺序切分文件数据。"""
+    parts = sorted(prepare.parts, key=lambda part: part.index)
+    if [part.index for part in parts] != list(range(len(parts))):
+        raise ValueError("上传分片 index 必须从 0 开始且连续不重复")
+    chunks: list[tuple[int, str, bytes]] = []
+    offset = 0
+    for part in parts:
+        raw_size = part.block_size or prepare.block_size
+        try:
+            size = int(raw_size)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"上传分片 {part.index} 的 block_size 无效：{raw_size!r}"
+            ) from exc
+        if size <= 0:
+            raise ValueError(f"上传分片 {part.index} 的 block_size 必须大于 0")
+        chunk = file_data[offset : offset + size]
+        if not chunk:
+            raise ValueError(f"上传分片数量或总大小与文件大小 {len(file_data)} 不一致")
+        chunks.append((part.index, part.presigned_url, chunk))
+        offset += len(chunk)
+    if offset != len(file_data):
+        raise ValueError(f"上传分片总大小 {offset} 与文件大小 {len(file_data)} 不一致")
+    return chunks
+
+
 def _validate_int_range(value: Any, *, name: str, minimum: int, maximum: int) -> None:
     if value is None:
         return
@@ -502,14 +558,42 @@ async def _retry_upload_call(
                 raise
 
 
+def _check_suggest_prompt_count(suggest_prompt: list[SuggestPrompt] | None) -> None:
+    if suggest_prompt and len(suggest_prompt) > 3:
+        raise ValueError("suggest_prompt 一个消息最多 3 个自动建议")
+
+
 def _dump_suggest_prompt(
     suggest_prompt: list[SuggestPrompt] | None,
 ) -> list[dict[str, Any]] | None:
     if not suggest_prompt:
         return None
-    if len(suggest_prompt) > 3:
-        raise ValueError("suggest_prompt 一个消息最多 3 个自动建议")
+    _check_suggest_prompt_count(suggest_prompt)
     return [model_dump(item, exclude_none=True) for item in suggest_prompt]
+
+
+def _validate_msg_target(msg_id: str | None, event_id: str | None) -> None:
+    if msg_id is not None and event_id is not None:
+        raise ValueError("msg_id 与 event_id 必须二选一")
+
+
+def _validate_c2c_options(
+    *,
+    msg_type: int,
+    msg_id: str | None,
+    event_id: str | None,
+    is_wakeup: bool | None,
+    suggest_prompt: list[SuggestPrompt] | None,
+) -> None:
+    """校验单聊普通消息的目标、主动唤醒与自动建议参数。"""
+    _validate_msg_target(msg_id, event_id)
+    if is_wakeup and (msg_id is not None or event_id is not None):
+        raise MessageSegmentConflict(
+            "is_wakeup 不能与 msg_id/event_id 同时使用：主动唤醒与被动回复互斥"
+        )
+    _check_suggest_prompt_count(suggest_prompt)
+    if suggest_prompt and msg_type not in (0, 2):
+        raise ValueError("suggest_prompt 只能用于文本或 Markdown 消息（msg_type=0/2）")
 
 
 async def _check_reply(
@@ -888,12 +972,10 @@ class Bot(BaseBot):
         if content is None and (ark_data := message["ark_data"]):
             # 接收侧卡片没有可回传的 ark 模板，退化为可读文本，避免空消息
             card = ark_data[-1].data["ark_data"]
-            prompt = card.prompt.strip() if card.prompt else ""
-            content = (
-                card.prompt
-                if prompt
-                else f"[{card.ark_name or card.ark_type or '卡片'}]"
-            )
+            if card.prompt and card.prompt.strip():
+                content = card.prompt
+            else:
+                content = f"[{card.ark_name or card.ark_type or '卡片'}]"
         kwargs["content"] = content
         if embed := (message["embed"] or None):
             kwargs["embed"] = embed[-1].data["embed"]
@@ -1024,25 +1106,15 @@ class Bot(BaseBot):
 
     @staticmethod
     def _check_duplicate_segments(
-        message: Message, *, segment_types: tuple[str, ...] | None = None
+        message: Message,
+        *,
+        segment_types: tuple[str, ...] = _DEFAULT_DUPLICATE_SEGMENT_TYPES,
     ) -> None:
-        """_extract_send_message 对这些字段都是 xxx[-1] 只取最后一个，多个同类型
-        段共存时前面的会被静默丢弃；markdown 单独处理（合并/报错），这里拦掉
-        其余字段的重复段。
+        """检查会被 `_extract_send_message` 的 `[-1]` 静默丢弃的重复段。
+
+        默认检查普通消息的独占字段；markdown 由 `_merge_markdown_with_tags`
+        合并或单独校验。传入 `segment_types` 可指定目标接口需要拦截的字段。
         """
-        if segment_types is None:
-            segment_types = (
-                "embed",
-                "ark",
-                "ark_data",
-                "reference",
-                "keyboard",
-                "card",
-                "input_notify",
-                "stream",
-                "prompt_keyboard",
-                "action_button",
-            )
         for seg_type in segment_types:
             if len(message[seg_type]) > 1:
                 raise MessageSegmentConflict(
@@ -1361,39 +1433,20 @@ class Bot(BaseBot):
 
     def _prepare_guild_send(
         self, message: str | Message | MessageSegment
-    ) -> tuple[Message, dict[str, Any]]:
+    ) -> dict[str, Any]:
         """子频道/DMS 共用的前置处理：准备消息、删除不支持的段并校验非空。"""
         message = self._prepare_message(message)
         self._check_guild_media(message)
         self._check_duplicate_segments(
-            message,
-            segment_types=(
-                "embed",
-                "ark",
-                "ark_data",
-                "reference",
-                "keyboard",
-                "markdown",
-                "image",
-                "file_image",
-            ),
+            message, segment_types=_GUILD_DUPLICATE_SEGMENT_TYPES
         )
         kwargs = self._extract_send_message(message=message, escape_text=True)
         # 频道的发送字段表未列 keyboard，这里保留透传兼容
         for key in _UNSUPPORTED_SEGMENTS_BY_TARGET["guild"]:
             kwargs.pop(key, None)
-        has_image = any(seg.data["url"].strip() for seg in message["image"])
-        has_file_image = any(seg.data["content"] for seg in message["file_image"])
-        if not (
-            kwargs.get("content")
-            or kwargs.get("embed")
-            or kwargs.get("ark")
-            or kwargs.get("markdown")
-            or has_image
-            or has_file_image
-        ):
-            raise MessageSegmentConflict("子频道/DMS 消息至少需要一个内容字段")
-        return message, kwargs
+        kwargs.update(self._extract_guild_image(message))
+        self._check_guild_message_content(kwargs)
+        return kwargs
 
     async def send_to_dms(
         self,
@@ -1402,13 +1455,12 @@ class Bot(BaseBot):
         msg_id: str | None = None,
         event_id: str | None = None,
     ) -> GuildMessage:
-        message, kwargs = self._prepare_guild_send(message)
+        kwargs = self._prepare_guild_send(message)
         return await self.post_dms_messages(
             guild_id=guild_id,
             msg_id=msg_id,
             event_id=event_id,
             **kwargs,
-            **self._extract_guild_image(message=message),
         )
 
     async def send_to_channel(
@@ -1418,13 +1470,12 @@ class Bot(BaseBot):
         msg_id: str | None = None,
         event_id: str | None = None,
     ) -> GuildMessage:
-        message, kwargs = self._prepare_guild_send(message)
+        kwargs = self._prepare_guild_send(message)
         return await self.post_messages(
             channel_id=channel_id,
             msg_id=msg_id,
             event_id=event_id,
             **kwargs,
-            **self._extract_guild_image(message=message),
         )
 
     async def send_to_c2c(
@@ -1444,8 +1495,7 @@ class Bot(BaseBot):
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=True
         )
-        if msg_id is not None and event_id is not None:
-            raise ValueError("msg_id 与 event_id 必须二选一")
+        _validate_msg_target(msg_id, event_id)
         if stream := kwargs.pop("stream", None):
             # stream 段走独立的流式消息接口，该接口只有 content_raw 字段；
             # 先判断再上传媒体，避免拒绝前白传一遍文件
@@ -1503,15 +1553,13 @@ class Bot(BaseBot):
         msg_type = self._resolve_qq_msg_type(message, kwargs, is_group=False)
         # 普通消息接口的主动唤醒与被动回复互斥；流式接口允许 is_wakeup 搭配
         # msg_id（文档：is_wakeup=true 时跳过有效期校验）。
-        if is_wakeup and (msg_id is not None or event_id is not None):
-            raise MessageSegmentConflict(
-                "is_wakeup 不能与 msg_id/event_id 同时使用：主动唤醒与被动回复互斥"
-            )
-        suggest_json = _dump_suggest_prompt(suggest_prompt)
-        if suggest_json is not None and msg_type not in (0, 2):
-            raise ValueError(
-                "suggest_prompt 只能用于文本或 Markdown 消息（msg_type=0/2）"
-            )
+        _validate_c2c_options(
+            msg_type=msg_type,
+            msg_id=msg_id,
+            event_id=event_id,
+            is_wakeup=is_wakeup,
+            suggest_prompt=suggest_prompt,
+        )
         kwargs["media"] = await self._build_qq_media(
             message, msg_type=msg_type, is_group=False, openid=openid
         )
@@ -1542,8 +1590,7 @@ class Bot(BaseBot):
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=True
         )
-        if msg_id is not None and event_id is not None:
-            raise ValueError("msg_id 与 event_id 必须二选一")
+        _validate_msg_target(msg_id, event_id)
         msg_type = self._resolve_qq_msg_type(message, kwargs, is_group=True)
         kwargs["media"] = await self._build_qq_media(
             message,
@@ -1720,12 +1767,7 @@ class Bot(BaseBot):
                 raise parse_error
             data = parsed
             # 平台可能以 2xx + 非零 err_code（或鉴权接口的 code）表示业务失败
-            if isinstance(data, dict):
-                code = data.get("err_code")
-                if code is None:
-                    code = data.get("code", 0)
-            else:
-                code = 0
+            code = get_error_code(data, 0)
             if code not in (None, 0, "0"):
                 raise ActionFailed(response, body=body)
             return data
@@ -2339,28 +2381,52 @@ class Bot(BaseBot):
         return params
 
     @staticmethod
-    def _check_guild_message_content(
-        *,
-        content: str | None,
-        embed: MessageEmbed | None,
-        ark: MessageArk | None,
-        image: str | None,
-        file_image: bytes | IO[bytes] | None,
-        markdown: MessageMarkdown | None,
-    ) -> None:
-        has_image = image is not None and bool(image.strip())
+    def _check_guild_message_content(data: dict[str, Any]) -> None:
+        content = data.get("content")
+        image = data.get("image")
+        file_image = data.get("file_image")
+        has_image = isinstance(image, str) and bool(image.strip())
         has_file_image = file_image is not None and not (
             isinstance(file_image, bytes) and not file_image
         )
         if not (
-            (content is not None and content.strip())
-            or embed is not None
-            or ark is not None
+            (isinstance(content, str) and content.strip())
+            or data.get("embed") is not None
+            or data.get("ark") is not None
             or has_image
             or has_file_image
-            or markdown is not None
+            or data.get("markdown") is not None
         ):
-            raise ValueError("子频道/DMS 消息至少需要一个内容字段")
+            raise MessageSegmentConflict("子频道/DMS 消息至少需要一个内容字段")
+
+    @staticmethod
+    def _prepare_guild_message_params(
+        *,
+        content: str | None = None,
+        embed: MessageEmbed | None = None,
+        ark: MessageArk | None = None,
+        message_reference: MessageReference | None = None,
+        image: str | None = None,
+        file_image: bytes | IO[bytes] | None = None,
+        markdown: MessageMarkdown | None = None,
+        msg_id: str | None = None,
+        event_id: str | None = None,
+        keyboard: MessageKeyboard | None = None,
+    ) -> dict[str, Any]:
+        data = {
+            "content": content,
+            "embed": embed,
+            "ark": ark,
+            "message_reference": message_reference,
+            "image": image,
+            "file_image": file_image,
+            "markdown": markdown,
+            "msg_id": msg_id,
+            "event_id": event_id,
+            "keyboard": keyboard,
+        }
+        Bot._check_guild_message_content(data)
+        return Bot._parse_send_message(data)
 
     @API
     async def post_messages(
@@ -2378,27 +2444,17 @@ class Bot(BaseBot):
         event_id: str | None = None,
         keyboard: MessageKeyboard | None = None,
     ) -> GuildMessage:
-        self._check_guild_message_content(
+        params = self._prepare_guild_message_params(
             content=content,
             embed=embed,
             ark=ark,
+            message_reference=message_reference,
             image=image,
             file_image=file_image,
             markdown=markdown,
-        )
-        params = self._parse_send_message(
-            {
-                "content": content,
-                "embed": embed,
-                "ark": ark,
-                "message_reference": message_reference,
-                "image": image,
-                "file_image": file_image,
-                "markdown": markdown,
-                "msg_id": msg_id,
-                "event_id": event_id,
-                "keyboard": keyboard,
-            }
+            msg_id=msg_id,
+            event_id=event_id,
+            keyboard=keyboard,
         )
         request = Request(
             "POST",
@@ -2463,27 +2519,17 @@ class Bot(BaseBot):
         event_id: str | None = None,
         keyboard: MessageKeyboard | None = None,
     ) -> GuildMessage:
-        self._check_guild_message_content(
+        params = self._prepare_guild_message_params(
             content=content,
             embed=embed,
             ark=ark,
+            message_reference=message_reference,
             image=image,
             file_image=file_image,
             markdown=markdown,
-        )
-        params = self._parse_send_message(
-            {
-                "content": content,
-                "embed": embed,
-                "ark": ark,
-                "message_reference": message_reference,
-                "image": image,
-                "file_image": file_image,
-                "markdown": markdown,
-                "msg_id": msg_id,
-                "event_id": event_id,
-                "keyboard": keyboard,
-            }
+            msg_id=msg_id,
+            event_id=event_id,
+            keyboard=keyboard,
         )
         request = Request(
             "POST",
@@ -3082,16 +3128,14 @@ class Bot(BaseBot):
         if isinstance(timestamp, datetime):
             timestamp = int(timestamp.timestamp())
 
-        if msg_id is not None and event_id is not None:
-            raise ValueError("msg_id 与 event_id 必须二选一")
-        if is_wakeup and (msg_id is not None or event_id is not None):
-            raise ValueError("is_wakeup 与 msg_id/event_id 互斥")
-
+        _validate_c2c_options(
+            msg_type=msg_type,
+            msg_id=msg_id,
+            event_id=event_id,
+            is_wakeup=is_wakeup,
+            suggest_prompt=suggest_prompt,
+        )
         suggest_json = _dump_suggest_prompt(suggest_prompt)
-        if suggest_json is not None and msg_type not in (0, 2):
-            raise ValueError(
-                "suggest_prompt 只能用于文本或 Markdown 消息（msg_type=0/2）"
-            )
 
         json_data = exclude_none(
             {
@@ -3292,32 +3336,7 @@ class Bot(BaseBot):
             [int, str, bytes, asyncio.Semaphore, UploadConfig], Awaitable[None]
         ],
     ) -> None:
-        parts = sorted(prepare.parts, key=lambda part: part.index)
-        if [part.index for part in parts] != list(range(len(parts))):
-            raise ValueError("上传分片 index 必须从 0 开始且连续不重复")
-        chunks: list[tuple[int, str, bytes]] = []
-        offset = 0
-        for part in parts:
-            raw_size = part.block_size or prepare.block_size
-            try:
-                size = int(raw_size)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(
-                    f"上传分片 {part.index} 的 block_size 无效：{raw_size!r}"
-                ) from exc
-            if size <= 0:
-                raise ValueError(f"上传分片 {part.index} 的 block_size 必须大于 0")
-            chunk = file_data[offset : offset + size]
-            if not chunk:
-                raise ValueError(
-                    f"上传分片数量或总大小与文件大小 {len(file_data)} 不一致"
-                )
-            chunks.append((part.index, part.presigned_url, chunk))
-            offset += len(chunk)
-        if offset != len(file_data):
-            raise ValueError(
-                f"上传分片总大小 {offset} 与文件大小 {len(file_data)} 不一致"
-            )
+        chunks = _slice_upload_parts(prepare, file_data)
         semaphore = asyncio.Semaphore(max(prepare.upload_config.concurrency, 1))
         tasks: list[asyncio.Task[None]] = []
         try:
@@ -3565,8 +3584,7 @@ class Bot(BaseBot):
         is_wakeup: bool | None = None,
     ) -> PostStreamMessagesReturn:
         """流式发送单聊消息，每个分片使用相同的 stream_msg_id。"""
-        if msg_id is not None and event_id is not None:
-            raise ValueError("msg_id 与 event_id 必须二选一")
+        _validate_msg_target(msg_id, event_id)
         suggest_json = _dump_suggest_prompt(suggest_prompt)
         if suggest_json is not None and input_state != STREAM_STATE_COMPLETE:
             raise ValueError(
@@ -3643,8 +3661,7 @@ class Bot(BaseBot):
         if isinstance(timestamp, datetime):
             timestamp = int(timestamp.timestamp())
 
-        if msg_id is not None and event_id is not None:
-            raise ValueError("msg_id 与 event_id 必须二选一")
+        _validate_msg_target(msg_id, event_id)
 
         request = Request(
             "POST",

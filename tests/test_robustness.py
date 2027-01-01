@@ -74,6 +74,17 @@ async def test_timed_out_audit_fetch_does_not_remove_other_waiter():
     assert result.message_id == "MESSAGE"
 
 
+def _webhook_context(secret: str = "SECRET") -> tuple[Adapter, SimpleNamespace]:
+    adapter = Adapter.__new__(Adapter)
+    bot = SimpleNamespace(bot_info=SimpleNamespace(secret=secret))
+    return adapter, bot
+
+
+@pytest.fixture
+def webhook_context() -> tuple[Adapter, SimpleNamespace]:
+    return _webhook_context()
+
+
 def _webhook_request(
     adapter: Adapter,
     bot: SimpleNamespace,
@@ -98,27 +109,25 @@ def _webhook_request(
     )
 
 
-def test_webhook_signature_not_hex_returns_403():
-    adapter = Adapter.__new__(Adapter)
-    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+def test_webhook_signature_not_hex_returns_403(webhook_context):
+    adapter, bot = webhook_context
     request = _webhook_request(adapter, bot, signature="not-hex")
 
     response = adapter._check_signature(bot, request)
 
     assert response is not None
     assert response.status_code == 403
+    assert response.content == "Invalid signature"
 
 
-def test_webhook_signature_accepts_fresh_signature():
-    adapter = Adapter.__new__(Adapter)
-    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+def test_webhook_signature_accepts_fresh_signature(webhook_context):
+    adapter, bot = webhook_context
 
     assert adapter._check_signature(bot, _webhook_request(adapter, bot)) is None
 
 
-def test_webhook_signature_rejects_huge_timestamp_without_overflow():
-    adapter = Adapter.__new__(Adapter)
-    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+def test_webhook_signature_rejects_huge_timestamp_without_overflow(webhook_context):
+    adapter, bot = webhook_context
 
     response = adapter._check_signature(
         bot, _webhook_request(adapter, bot, timestamp="9" * 400)
@@ -126,11 +135,11 @@ def test_webhook_signature_rejects_huge_timestamp_without_overflow():
 
     assert response is not None
     assert response.status_code == 403
+    assert response.content == "Invalid signature timestamp"
 
 
-def test_webhook_signature_rejects_stale_timestamp():
-    adapter = Adapter.__new__(Adapter)
-    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+def test_webhook_signature_rejects_stale_timestamp(webhook_context):
+    adapter, bot = webhook_context
     stale = str(int(time.time()) - 1000)
 
     response = adapter._check_signature(
@@ -139,11 +148,11 @@ def test_webhook_signature_rejects_stale_timestamp():
 
     assert response is not None
     assert response.status_code == 403
+    assert response.content == "Invalid signature timestamp"
 
 
-def test_webhook_signature_rejects_non_integer_timestamp():
-    adapter = Adapter.__new__(Adapter)
-    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+def test_webhook_signature_rejects_non_integer_timestamp(webhook_context):
+    adapter, bot = webhook_context
 
     response = adapter._check_signature(
         bot, _webhook_request(adapter, bot, timestamp="not-number")
@@ -151,11 +160,11 @@ def test_webhook_signature_rejects_non_integer_timestamp():
 
     assert response is not None
     assert response.status_code == 403
+    assert response.content == "Invalid signature timestamp"
 
 
-def test_webhook_signature_rejects_non_ascii_header():
-    adapter = Adapter.__new__(Adapter)
-    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+def test_webhook_signature_rejects_non_ascii_header(webhook_context):
+    adapter, bot = webhook_context
 
     response = adapter._check_signature(
         bot, _webhook_request(adapter, bot, signature="签名")
@@ -163,19 +172,18 @@ def test_webhook_signature_rejects_non_ascii_header():
 
     assert response is not None
     assert response.status_code == 403
+    assert response.content == "Invalid signature"
 
 
 def test_empty_secret_does_not_hang():
-    adapter = Adapter.__new__(Adapter)
-    bot = SimpleNamespace(bot_info=SimpleNamespace(secret=""))
+    adapter, bot = _webhook_context("")
 
     with pytest.raises(ValueError, match="empty"):
         adapter._get_ed25519_key(bot)
 
 
-def test_webhook_verify_accepts_regular_plain_token():
-    adapter = Adapter.__new__(Adapter)
-    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+def test_webhook_verify_accepts_regular_plain_token(webhook_context):
+    adapter, bot = webhook_context
     payload = type_validate_python(
         WebhookVerify,
         {
@@ -192,9 +200,8 @@ def test_webhook_verify_accepts_regular_plain_token():
     assert len(body["signature"]) == 128
 
 
-def test_webhook_verify_rejects_json_object_plain_token():
-    adapter = Adapter.__new__(Adapter)
-    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+def test_webhook_verify_rejects_json_object_plain_token(webhook_context):
+    adapter, bot = webhook_context
     event_body = json.dumps(
         {"op": 0, "t": "GROUP_AT_MESSAGE_CREATE", "id": "EVENT", "d": {}}
     )
@@ -206,6 +213,7 @@ def test_webhook_verify_rejects_json_object_plain_token():
     response = adapter._webhook_verify(bot, payload)
 
     assert response.status_code == 400
+    assert response.content == "Invalid plain_token"
 
 
 @pytest.mark.asyncio
@@ -223,7 +231,9 @@ async def test_audit_result_store_bounds_pending_results():
     default_store = AuditResultStore()
     for index in range(AuditResultStore.DEFAULT_MAX_PENDING + 10):
         default_store.add_result(_audit_event(f"AUDIT_{index}", "M"))
-    assert len(default_store._pending) == AuditResultStore.DEFAULT_MAX_PENDING
+    with pytest.raises(asyncio.TimeoutError):
+        await default_store.fetch("AUDIT_0", timeout=0.01)
+    assert (await default_store.fetch("AUDIT_10")).message_id == "M"
 
 
 def test_action_failed_sets_adapter_name_and_falls_back_to_code():

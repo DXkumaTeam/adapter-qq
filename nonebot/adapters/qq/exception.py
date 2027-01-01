@@ -29,6 +29,16 @@ def parse_json_body(content: str | bytes | None) -> Any:
     return parse_json_body_with_error(content)[0]
 
 
+def get_error_code(body: Any, default: Any = None) -> Any:
+    """读取业务错误码：优先 err_code，缺失时回退到鉴权接口的 code。"""
+    if not isinstance(body, dict):
+        return default
+    code = body.get("err_code")
+    if code is None:
+        code = body.get("code", default)
+    return code
+
+
 def get_trace_id(response: Response, body: Any = _BODY_UNSET) -> str | None:
     """优先读取响应头 X-Tps-trace-ID，缺失时回退到响应体 trace_id。"""
     trace_id = response.headers.get("X-Tps-trace-ID")
@@ -75,10 +85,7 @@ class ActionFailed(BaseActionFailed, QQAdapterException):
     def code(self) -> int | None:
         if self.body is None:
             return None
-        code = self.body.get("err_code")
-        if code is None:
-            code = self.body.get("code")
-        return code
+        return get_error_code(self.body)
 
     @property
     def message(self) -> str | None:
@@ -141,11 +148,12 @@ class AuditException(QQAdapterException):
         return await audit_result.fetch(self.audit_id, timeout)
 
 
-class MessageSegmentConflict(QQAdapterException):
+class MessageSegmentConflict(QQAdapterException, ValueError):
     """消息中包含互斥的消息段组合，无法构造出合法的发送请求。
 
     在真正发起网络请求前于本地校验并抛出，避免构造出会被 QQ 官方 API
-    拒绝、或字段被静默丢弃/覆盖的非法请求。
+    拒绝、或字段被静默丢弃/覆盖的非法请求；同时继承 ValueError，兼容直接
+    调用 API 时按参数错误捕获的写法。
     """
 
     def __init__(self, msg: str):

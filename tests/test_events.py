@@ -698,26 +698,22 @@ def test_message_delete_event_uses_operator_user_id():
 def test_missing_public_exports_are_available():
     import nonebot.adapters.qq as qq
     from nonebot.adapters.qq import event as event_module
-    from nonebot.adapters.qq.models import (
-        HelloData,
-        HTTPCallbackAck,
-        IdentifyData,
-        PlatImage,
-        ResumeData,
-        UploadPartItem,
-        WebhookVerifyData,
-    )
+    from nonebot.adapters.qq import models as models_module
     from nonebot.adapters.qq.models import guild as guild_models
+    from nonebot.adapters.qq.models import payload as payload_models
     from nonebot.adapters.qq.models import qq as qq_models
 
-    assert HTTPCallbackAck is not None
-    assert HelloData is not None
-    assert IdentifyData is not None
-    assert PlatImage is not None
-    assert ResumeData is not None
-    assert UploadPartItem is not None
-    assert WebhookVerifyData is not None
+    for name in (
+        "HelloData",
+        "HTTPCallbackAck",
+        "IdentifyData",
+        "ResumeData",
+        "WebhookVerifyData",
+    ):
+        assert getattr(models_module, name) is getattr(payload_models, name)
     assert "UploadPartItem" in qq_models.__all__
+    assert models_module.UploadPartItem is qq_models.UploadPartItem
     assert "PlatImage" in guild_models.__all__
+    assert models_module.PlatImage is guild_models.PlatImage
     assert "register_event_class" in event_module.__all__
     assert qq.register_event_class is event_module.register_event_class
