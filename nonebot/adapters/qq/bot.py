@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 import random
+import re
 import time
 from typing import (
     IO,
@@ -161,6 +162,7 @@ from .models import (
     WhitelistUsersReturn,
 )
 from .models import Message as GuildMessage
+from .models.qq import _normalize_group_sources
 from .utils import API, exclude_none, log
 
 if TYPE_CHECKING:
@@ -512,11 +514,27 @@ def _validate_member_role_channel(role_id: str, channel_id: str | None) -> None:
         raise ValueError("role_id=5（子频道管理员）必须提供 channel_id")
 
 
+_RFC3339_RE = re.compile(
+    r"(?P<date>\d{4}-\d{2}-\d{2})[Tt ]"
+    r"(?P<time>\d{2}:\d{2}:\d{2})"
+    r"(?:\.(?P<fraction>\d+))?"
+    r"(?P<tz>[Zz]|[+-]\d{2}:\d{2})?"
+)
+
+
 def _parse_rfc3339(value: str) -> datetime:
-    # Python 3.10 的 fromisoformat 不支持末尾 Z，统一转换为 UTC 偏移
-    if value.endswith(("Z", "z")):
-        value = f"{value[:-1]}+00:00"
-    return datetime.fromisoformat(value)
+    """解析 RFC3339 日期时间，兼容 Python 3.10 的 Z 与任意精度小数秒。"""
+    match = _RFC3339_RE.fullmatch(value)
+    if match is None:
+        raise ValueError(f"invalid RFC3339 datetime: {value!r}")
+    normalized = f"{match.group('date')}T{match.group('time')}"
+    if fraction := match.group("fraction"):
+        # Python 3.10 的 fromisoformat 最多接受 6 位小数秒，截断到微秒精度
+        normalized += f".{fraction[:6].ljust(6, '0')}"
+    tz = match.group("tz")
+    if tz:
+        normalized += "+00:00" if tz in ("Z", "z") else tz
+    return datetime.fromisoformat(normalized)
 
 
 def _is_retryable_server_error(code: Any) -> bool:
@@ -1922,6 +1940,10 @@ class Bot(BaseBot):
                 raise ValueError("openid 列表每次不能超过 20 个")
         if scope in ("channel", "dm") and target_type == "specific":
             raise ValueError("channel/dm 场景仅支持 target_type=all")
+        if user_openids and scope != "c2c":
+            raise ValueError("user_openids 仅适用于 c2c 场景")
+        if group_openids and scope != "group":
+            raise ValueError("group_openids 仅适用于 group 场景")
         if target_type != "specific" and (user_openids or group_openids):
             if target_type == "all":
                 raise ValueError("target_type=all 时不能提供 openid 列表")
@@ -1933,10 +1955,6 @@ class Bot(BaseBot):
                 raise ValueError(
                     "group 场景 target_type=specific 必须提供 group_openids"
                 )
-        if user_openids and scope != "c2c":
-            raise ValueError("user_openids 仅适用于 c2c 场景")
-        if group_openids and scope != "group":
-            raise ValueError("group_openids 仅适用于 group 场景")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("v2", "panels"),
@@ -4119,16 +4137,7 @@ class Bot(BaseBot):
         expire_at: str | None = None,
         remark: str | None = None,
     ) -> JoinApprovalStrategyReturn:
-        has_openids = bool(group_openids)
-        has_ids = bool(group_ids)
-        if has_openids == has_ids:
-            raise ValueError("group_openids 与 group_ids 必须二选一")
-        if not has_openids:
-            group_openids = None
-        if not has_ids:
-            group_ids = None
-        if len(group_openids or group_ids or []) > 100:
-            raise ValueError("group_openids/group_ids 最多 100 个")
+        group_openids, group_ids = _normalize_group_sources(group_openids, group_ids)
         if remark is not None and len(remark) > 255:
             raise ValueError("remark 不能超过 255 个字符")
         request = Request(
