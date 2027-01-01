@@ -277,26 +277,27 @@ _MEDIA_SEGMENT_TYPES = (
     "file_file",
 )
 
-# _extract_send_message 对每个字段只取最后一段；默认拦截普通消息的独占字段，
-# markdown 由 _merge_markdown_with_tags 合并或单独校验
-_DEFAULT_DUPLICATE_SEGMENT_TYPES = (
+# _extract_send_message 与 _extract_guild_image 对每个字段只取最后一段，
+# 以下字段在普通消息与子频道/DMS 中都会因重复段被静默覆盖
+_SHARED_DUPLICATE_SEGMENT_TYPES = (
     "embed",
     "ark",
     "ark_data",
     "reference",
     "keyboard",
+)
+# 默认拦截普通消息的独占字段；markdown 由 _merge_markdown_with_tags 合并或校验
+_DEFAULT_DUPLICATE_SEGMENT_TYPES = (
+    *_SHARED_DUPLICATE_SEGMENT_TYPES,
     "card",
     "input_notify",
     "stream",
     "prompt_keyboard",
     "action_button",
 )
+# 子频道/DMS 不合并 markdown，且图片也通过 [-1] 提取，需一并拦截重复段
 _GUILD_DUPLICATE_SEGMENT_TYPES = (
-    "embed",
-    "ark",
-    "ark_data",
-    "reference",
-    "keyboard",
+    *_SHARED_DUPLICATE_SEGMENT_TYPES,
     "markdown",
     "image",
     "file_image",
@@ -566,9 +567,9 @@ def _check_suggest_prompt_count(suggest_prompt: list[SuggestPrompt] | None) -> N
 def _dump_suggest_prompt(
     suggest_prompt: list[SuggestPrompt] | None,
 ) -> list[dict[str, Any]] | None:
+    """序列化自动建议字段；数量校验由调用方负责。"""
     if not suggest_prompt:
         return None
-    _check_suggest_prompt_count(suggest_prompt)
     return [model_dump(item, exclude_none=True) for item in suggest_prompt]
 
 
@@ -585,8 +586,7 @@ def _validate_c2c_options(
     is_wakeup: bool | None,
     suggest_prompt: list[SuggestPrompt] | None,
 ) -> None:
-    """校验单聊普通消息的目标、主动唤醒与自动建议参数。"""
-    _validate_msg_target(msg_id, event_id)
+    """校验单聊普通消息的主动唤醒与自动建议参数。"""
     if is_wakeup and (msg_id is not None or event_id is not None):
         raise MessageSegmentConflict(
             "is_wakeup 不能与 msg_id/event_id 同时使用：主动唤醒与被动回复互斥"
@@ -1434,7 +1434,7 @@ class Bot(BaseBot):
     def _prepare_guild_send(
         self, message: str | Message | MessageSegment
     ) -> dict[str, Any]:
-        """子频道/DMS 共用的前置处理：准备消息、删除不支持的段并校验非空。"""
+        """子频道/DMS 共用的前置处理：准备消息并删除不支持的段。"""
         message = self._prepare_message(message)
         self._check_guild_media(message)
         self._check_duplicate_segments(
@@ -1445,7 +1445,6 @@ class Bot(BaseBot):
         for key in _UNSUPPORTED_SEGMENTS_BY_TARGET["guild"]:
             kwargs.pop(key, None)
         kwargs.update(self._extract_guild_image(message))
-        self._check_guild_message_content(kwargs)
         return kwargs
 
     async def send_to_dms(
@@ -1495,7 +1494,6 @@ class Bot(BaseBot):
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=True
         )
-        _validate_msg_target(msg_id, event_id)
         if stream := kwargs.pop("stream", None):
             # stream 段走独立的流式消息接口，该接口只有 content_raw 字段；
             # 先判断再上传媒体，避免拒绝前白传一遍文件
@@ -1550,6 +1548,7 @@ class Bot(BaseBot):
                 is_wakeup=is_wakeup,
                 suggest_prompt=suggest_prompt,
             )
+        _validate_msg_target(msg_id, event_id)
         msg_type = self._resolve_qq_msg_type(message, kwargs, is_group=False)
         # 普通消息接口的主动唤醒与被动回复互斥；流式接口允许 is_wakeup 搭配
         # msg_id（文档：is_wakeup=true 时跳过有效期校验）。
@@ -2381,21 +2380,26 @@ class Bot(BaseBot):
         return params
 
     @staticmethod
-    def _check_guild_message_content(data: dict[str, Any]) -> None:
-        content = data.get("content")
-        image = data.get("image")
-        file_image = data.get("file_image")
-        has_image = isinstance(image, str) and bool(image.strip())
+    def _check_guild_message_content(
+        *,
+        content: str | None,
+        embed: MessageEmbed | None,
+        ark: MessageArk | None,
+        image: str | None,
+        file_image: bytes | IO[bytes] | None,
+        markdown: MessageMarkdown | None,
+    ) -> None:
+        has_image = image is not None and bool(image.strip())
         has_file_image = file_image is not None and not (
             isinstance(file_image, bytes) and not file_image
         )
         if not (
-            (isinstance(content, str) and content.strip())
-            or data.get("embed") is not None
-            or data.get("ark") is not None
+            (content is not None and content.strip())
+            or embed is not None
+            or ark is not None
             or has_image
             or has_file_image
-            or data.get("markdown") is not None
+            or markdown is not None
         ):
             raise MessageSegmentConflict("子频道/DMS 消息至少需要一个内容字段")
 
@@ -2413,6 +2417,14 @@ class Bot(BaseBot):
         event_id: str | None = None,
         keyboard: MessageKeyboard | None = None,
     ) -> dict[str, Any]:
+        Bot._check_guild_message_content(
+            content=content,
+            embed=embed,
+            ark=ark,
+            image=image,
+            file_image=file_image,
+            markdown=markdown,
+        )
         data = {
             "content": content,
             "embed": embed,
@@ -2425,7 +2437,6 @@ class Bot(BaseBot):
             "event_id": event_id,
             "keyboard": keyboard,
         }
-        Bot._check_guild_message_content(data)
         return Bot._parse_send_message(data)
 
     @API
@@ -3128,6 +3139,7 @@ class Bot(BaseBot):
         if isinstance(timestamp, datetime):
             timestamp = int(timestamp.timestamp())
 
+        _validate_msg_target(msg_id, event_id)
         _validate_c2c_options(
             msg_type=msg_type,
             msg_id=msg_id,
@@ -3328,8 +3340,8 @@ class Bot(BaseBot):
                 operation=f"part {index} finish",
             )
 
+    @staticmethod
     async def _upload_parts(
-        self,
         prepare: PostC2CFilesPrepareReturn | PostGroupFilesPrepareReturn,
         file_data: bytes,
         make_part: Callable[
@@ -3585,6 +3597,7 @@ class Bot(BaseBot):
     ) -> PostStreamMessagesReturn:
         """流式发送单聊消息，每个分片使用相同的 stream_msg_id。"""
         _validate_msg_target(msg_id, event_id)
+        _check_suggest_prompt_count(suggest_prompt)
         suggest_json = _dump_suggest_prompt(suggest_prompt)
         if suggest_json is not None and input_state != STREAM_STATE_COMPLETE:
             raise ValueError(

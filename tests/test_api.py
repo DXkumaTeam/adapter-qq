@@ -3824,6 +3824,7 @@ async def test_upload_parts_validates_before_starting_tasks():
 
     with pytest.raises(ValueError, match="index"):
         await bot._upload_parts(prepare, b"abcd", make_part)
+    await asyncio.sleep(0)
     assert started == []
 
 

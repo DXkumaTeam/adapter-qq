@@ -29,11 +29,11 @@ def parse_json_body(content: str | bytes | None) -> Any:
     return parse_json_body_with_error(content)[0]
 
 
-def get_error_code(body: Any, default: Any = None) -> Any:
+def get_error_code(body: Any, default: int | str | None = None) -> int | str | None:
     """读取业务错误码：优先 err_code，缺失时回退到鉴权接口的 code。"""
     if not isinstance(body, dict):
         return default
-    code = body.get("err_code")
+    code: int | str | None = body.get("err_code")
     if code is None:
         code = body.get("code", default)
     return code
@@ -82,7 +82,7 @@ class ActionFailed(BaseActionFailed, QQAdapterException):
         return self.response.status_code
 
     @property
-    def code(self) -> int | None:
+    def code(self) -> int | str | None:
         if self.body is None:
             return None
         return get_error_code(self.body)
@@ -149,11 +149,12 @@ class AuditException(QQAdapterException):
 
 
 class MessageSegmentConflict(QQAdapterException, ValueError):
-    """消息中包含互斥的消息段组合，无法构造出合法的发送请求。
+    """消息内容或发送参数无法构造出合法的发送请求。
 
-    在真正发起网络请求前于本地校验并抛出，避免构造出会被 QQ 官方 API
-    拒绝、或字段被静默丢弃/覆盖的非法请求；同时继承 ValueError，兼容直接
-    调用 API 时按参数错误捕获的写法。
+    包括互斥的消息段/字段组合、空消息以及 is_wakeup 与被动回复目标冲突等，
+    在真正发起网络请求前于本地校验并抛出，避免构造出会被 QQ 官方 API 拒绝、
+    或字段被静默丢弃/覆盖的非法请求；同时继承 ValueError，兼容直接调用 API
+    时按参数错误捕获的写法。
     """
 
     def __init__(self, msg: str):

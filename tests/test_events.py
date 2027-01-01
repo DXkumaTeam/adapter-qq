@@ -1,6 +1,7 @@
 import json
 
 from nonebot.compat import type_validate_python
+import pytest
 
 from nonebot.adapters.qq import Adapter
 from nonebot.adapters.qq.event import (
@@ -695,22 +696,30 @@ def test_message_delete_event_uses_operator_user_id():
     assert event.get_session_id() == "guild_GUILD_channel_CHANNEL_OPERATOR"
 
 
-def test_missing_public_exports_are_available():
-    import nonebot.adapters.qq as qq
-    from nonebot.adapters.qq import event as event_module
-    from nonebot.adapters.qq import models as models_module
-    from nonebot.adapters.qq.models import guild as guild_models
-    from nonebot.adapters.qq.models import payload as payload_models
-    from nonebot.adapters.qq.models import qq as qq_models
-
-    for name in (
+@pytest.mark.parametrize(
+    "name",
+    [
         "HelloData",
         "HTTPCallbackAck",
         "IdentifyData",
         "ResumeData",
         "WebhookVerifyData",
-    ):
-        assert getattr(models_module, name) is getattr(payload_models, name)
+    ],
+)
+def test_payload_models_are_exported_from_models_package(name):
+    from nonebot.adapters.qq import models as models_module
+    from nonebot.adapters.qq.models import payload as payload_models
+
+    assert getattr(models_module, name) is getattr(payload_models, name)
+
+
+def test_missing_public_exports_are_available():
+    import nonebot.adapters.qq as qq
+    from nonebot.adapters.qq import event as event_module
+    from nonebot.adapters.qq import models as models_module
+    from nonebot.adapters.qq.models import guild as guild_models
+    from nonebot.adapters.qq.models import qq as qq_models
+
     assert "UploadPartItem" in qq_models.__all__
     assert models_module.UploadPartItem is qq_models.UploadPartItem
     assert "PlatImage" in guild_models.__all__
