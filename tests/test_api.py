@@ -60,6 +60,7 @@ from nonebot.adapters.qq.models import (
     PostC2CFilesPrepareReturn,
     PostGroupFilesPrepareReturn,
     QQMessage,
+    RecommendChannel,
     RemindType,
     RichObject,
     RichText,
@@ -1102,6 +1103,11 @@ async def test_join_approval_strategy_group_limits():
 
     with pytest.raises(ValueError, match="二选一"):
         await bot.post_join_approval_strategy(group_ids=[1], group_openids=["GROUP"])
+
+    with pytest.raises(ValueError, match="二选一"):
+        await bot.post_join_approval_strategy(group_openids=[])
+    with pytest.raises(ValueError, match="二选一"):
+        await bot.post_join_approval_strategy(group_ids=[])
 
 
 @pytest.mark.asyncio
@@ -2473,6 +2479,12 @@ async def test_post_panel_validates_target():
 
     with pytest.raises(ValueError, match="必须提供"):
         await bot.post_panel(scope="c2c", panel=Panel(), target_type="specific")
+    with pytest.raises(ValueError, match="target_type"):
+        await bot.post_panel(scope="c2c", panel=Panel(), user_openids=["U"])
+    with pytest.raises(ValueError, match="target_type=all"):
+        await bot.post_panel(
+            scope="c2c", panel=Panel(), target_type="all", user_openids=["U"]
+        )
 
 
 @pytest.mark.asyncio
@@ -2550,13 +2562,63 @@ async def test_reaction_paths_serialize_emoji_type_enum():
 
 
 @pytest.mark.asyncio
+async def test_get_reaction_users_validates_limit_and_omits_limit_with_cookie():
+    bot, adapter = create_bot({"users": [], "cookie": "C", "is_end": True})
+    for invalid in (0, 51, 1.5, True):
+        with pytest.raises(ValueError, match="1-50"):
+            await bot.get_reaction_users(
+                channel_id="CHANNEL",
+                message_id="M",
+                type=1,
+                id="E",
+                limit=invalid,
+            )
+
+    await bot.get_reaction_users(
+        channel_id="CHANNEL", message_id="M", type=1, id="E", limit=50
+    )
+    assert adapter.requests[-1].url.query["limit"] == "50"
+
+    await bot.get_reaction_users(
+        channel_id="CHANNEL",
+        message_id="M",
+        type=1,
+        id="E",
+        cookie="C",
+        limit=10,
+    )
+    query = adapter.requests[-1].url.query
+    assert query["cookie"] == "C"
+    assert "limit" not in query
+
+
+@pytest.mark.asyncio
 async def test_post_guild_announces_returns_model():
     bot, adapter = create_bot({"guild_id": "GUILD", "message_id": "M"})
 
-    result = await bot.post_guild_announces(guild_id="GUILD", message_id="M")
+    result = await bot.post_guild_announces(
+        guild_id="GUILD", message_id="M", channel_id="CHANNEL"
+    )
 
     assert result.guild_id == "GUILD"
     assert adapter.requests[-1].url.path == "/guilds/GUILD/announces"
+    assert adapter.requests[-1].json["channel_id"] == "CHANNEL"
+
+
+@pytest.mark.asyncio
+async def test_post_guild_announces_validates_message_and_recommend_channels():
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="channel_id"):
+        await bot.post_guild_announces(guild_id="GUILD", message_id="M")
+    with pytest.raises(ValueError, match="最多 3"):
+        await bot.post_guild_announces(
+            guild_id="GUILD",
+            announces_type=1,
+            recommend_channels=[
+                RecommendChannel(channel_id=str(index)) for index in range(4)
+            ],
+        )
 
 
 @pytest.mark.asyncio
@@ -2601,6 +2663,52 @@ async def test_guild_role_and_audio_validations():
     )
     assert adapter.requests[-1].url.path == "/channels/CHANNEL/audio"
     assert adapter.requests[-1].json["audio_url"] == "https://example.com/a.mp3"
+
+
+@pytest.mark.asyncio
+async def test_guild_role_color_must_be_uint32():
+    role = {
+        "id": "ROLE",
+        "name": "role",
+        "color": 0xFFFFFFFF,
+        "hoist": False,
+        "number": 0,
+        "member_limit": 2000,
+    }
+    bot, adapter = create_bot({"role_id": "ROLE", "role": role})
+
+    for invalid in (-1, 0x100000000, 1.5, True):
+        with pytest.raises(ValueError, match="color"):
+            await bot.post_guild_role(guild_id="GUILD", color=invalid)
+        with pytest.raises(ValueError, match="color"):
+            await bot.patch_guild_role(guild_id="GUILD", role_id="ROLE", color=invalid)
+
+    await bot.post_guild_role(guild_id="GUILD", color=0xFFFFFFFF)
+    assert adapter.requests[-1].json["color"] == 0xFFFFFFFF
+    assert isinstance(adapter.requests[-1].json["color"], int)
+
+    adapter.response_content = {
+        "guild_id": "GUILD",
+        "role_id": "ROLE",
+        "role": role,
+    }
+    await bot.patch_guild_role(guild_id="GUILD", role_id="ROLE", color=0)
+    assert adapter.requests[-1].json["color"] == 0
+
+
+@pytest.mark.asyncio
+async def test_guild_member_role_requires_channel_for_role_five():
+    bot, adapter = create_bot()
+
+    for method in (bot.put_guild_member_role, bot.delete_guild_member_role):
+        with pytest.raises(ValueError, match="channel_id"):
+            await method(guild_id="GUILD", role_id="5", user_id="USER")
+        await method(
+            guild_id="GUILD", role_id="5", user_id="USER", channel_id="CHANNEL"
+        )
+        assert adapter.requests[-1].json == {"channel": {"id": "CHANNEL"}}
+        await method(guild_id="GUILD", role_id="6", user_id="USER")
+        assert adapter.requests[-1].json is None
 
 
 @pytest.mark.asyncio
@@ -3030,6 +3138,10 @@ def test_group_action_requires_single_group_source_within_limit():
     with pytest.raises(ValueError, match="二选一"):
         GroupAction(op="add")
     with pytest.raises(ValueError, match="二选一"):
+        GroupAction(op="add", group_openids=[])
+    with pytest.raises(ValueError, match="二选一"):
+        GroupAction(op="add", group_ids=[])
+    with pytest.raises(ValueError, match="二选一"):
         GroupAction(op="add", group_openids=["GROUP"], group_ids=[1])
     with pytest.raises(ValueError, match="100"):
         GroupAction(op="add", group_openids=[f"GROUP{i}" for i in range(101)])
@@ -3357,6 +3469,82 @@ async def test_mute_accepts_naive_timestamp_string():
             )
         ],
     )
+
+
+@pytest.mark.asyncio
+async def test_mute_validates_rfc3339_and_handles_z_suffix():
+    bot, adapter = create_bot()
+    future = (
+        (datetime.now(timezone.utc) + timedelta(days=31))
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+    with pytest.raises(ValueError, match="30 天"):
+        await bot.set_group_members_mute(
+            group_id="GROUP",
+            members=[
+                SetMemberMuteState(op="add", member_openid="U", mute_expire_at=future)
+            ],
+        )
+
+    near = (
+        (datetime.now(timezone.utc) + timedelta(days=29))
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+    await bot.set_group_members_mute(
+        group_id="GROUP",
+        members=[SetMemberMuteState(op="add", member_openid="U", mute_expire_at=near)],
+    )
+    assert adapter.requests[-1].json["members"][0]["mute_expire_at"] == near
+
+    with pytest.raises(ValueError, match="mute_expire_at"):
+        await bot.set_group_members_mute(
+            group_id="GROUP",
+            members=[
+                SetMemberMuteState(
+                    op="add", member_openid="U", mute_expire_at="not-a-date"
+                )
+            ],
+        )
+    with pytest.raises(ValueError, match="mute_expire_at"):
+        await bot.set_group_members_mute(
+            group_id="GROUP",
+            members=[
+                SetMemberMuteState(op="add", member_openid="U", mute_expire_at="")
+            ],
+        )
+
+    await bot.set_group_members_mute(
+        group_id="GROUP",
+        members=[SetMemberMuteState(op="del", member_openid="U", mute_expire_at="")],
+    )
+    assert adapter.requests[-1].json["members"][0]["op"] == "del"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "kwargs"),
+    [
+        ("guilds", {"limit": 1.5}),
+        ("guilds", {"limit": True}),
+        ("get_panels", {"scope": "c2c", "limit": 1.5}),
+        ("get_panels", {"scope": "c2c", "limit": True}),
+        ("get_group_announces", {"group_openid": "GROUP", "limit": 1.5}),
+        ("get_group_announces", {"group_openid": "GROUP", "limit": True}),
+        ("get_group_join_request_list", {"group_id": "GROUP", "limit": 1.5}),
+        ("get_group_join_request_list", {"group_id": "GROUP", "limit": True}),
+        ("get_join_approval_strategies", {"limit": 1.5}),
+        ("get_join_approval_strategies", {"limit": True}),
+        ("get_group_member_blacklist", {"group_openid": "GROUP", "limit": 1.5}),
+        ("get_group_member_blacklist", {"group_openid": "GROUP", "limit": True}),
+    ],
+)
+async def test_paginated_limits_require_integers(method, kwargs):
+    bot, _ = create_bot()
+
+    with pytest.raises(ValueError, match="的整数"):
+        await getattr(bot, method)(**kwargs)
 
 
 @pytest.mark.asyncio

@@ -500,10 +500,23 @@ def _validate_int_range(value: Any, *, name: str, minimum: int, maximum: int) ->
 
 
 def _validate_role_fields(
-    name: str | None, color: float | None, hoist: bool | None
+    name: str | None, color: int | None, hoist: bool | None
 ) -> None:
     if name is None and color is None and hoist is None:
         raise ValueError("至少需要提供 name、color、hoist 之一")
+    _validate_int_range(color, name="color", minimum=0, maximum=0xFFFFFFFF)
+
+
+def _validate_member_role_channel(role_id: str, channel_id: str | None) -> None:
+    if role_id == "5" and not channel_id:
+        raise ValueError("role_id=5（子频道管理员）必须提供 channel_id")
+
+
+def _parse_rfc3339(value: str) -> datetime:
+    # Python 3.10 的 fromisoformat 不支持末尾 Z，统一转换为 UTC 偏移
+    if value.endswith(("Z", "z")):
+        value = f"{value[:-1]}+00:00"
+    return datetime.fromisoformat(value)
 
 
 def _is_retryable_server_error(code: Any) -> bool:
@@ -1849,10 +1862,9 @@ class Bot(BaseBot):
         *,
         before: str | None = None,
         after: str | None = None,
-        limit: float | None = None,
+        limit: int | None = None,
     ) -> list[Guild]:
-        if limit is not None and not 1 <= limit <= 100:
-            raise ValueError("limit 必须为 1-100")
+        _validate_int_range(limit, name="limit", minimum=1, maximum=100)
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath("users", "@me", "guilds"),
@@ -1887,8 +1899,7 @@ class Bot(BaseBot):
         cursor: str | None = None,
         limit: int | None = None,
     ) -> PanelListReturn:
-        if limit is not None and not 1 <= limit <= 50:
-            raise ValueError("limit 必须为 1-50")
+        _validate_int_range(limit, name="limit", minimum=1, maximum=50)
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath("v2", "panels"),
@@ -1911,8 +1922,10 @@ class Bot(BaseBot):
                 raise ValueError("openid 列表每次不能超过 20 个")
         if scope in ("channel", "dm") and target_type == "specific":
             raise ValueError("channel/dm 场景仅支持 target_type=all")
-        if target_type == "all" and (user_openids or group_openids):
-            raise ValueError("target_type=all 时不能提供 openid 列表")
+        if target_type != "specific" and (user_openids or group_openids):
+            if target_type == "all":
+                raise ValueError("target_type=all 时不能提供 openid 列表")
+            raise ValueError("提供 openid 列表时必须指定 target_type=specific")
         if target_type == "specific":
             if scope == "c2c" and not user_openids:
                 raise ValueError("c2c 场景 target_type=specific 必须提供 user_openids")
@@ -2186,7 +2199,7 @@ class Bot(BaseBot):
         *,
         guild_id: str,
         name: str | None = None,
-        color: float | None = None,
+        color: int | None = None,
         hoist: bool | None = None,
     ) -> PostGuildRoleReturn:
         _validate_role_fields(name, color, hoist)
@@ -2210,7 +2223,7 @@ class Bot(BaseBot):
         guild_id: str,
         role_id: str,
         name: str | None = None,
-        color: float | None = None,
+        color: int | None = None,
         hoist: bool | None = None,
     ) -> PatchGuildRoleReturn:
         _validate_role_fields(name, color, hoist)
@@ -2244,6 +2257,7 @@ class Bot(BaseBot):
         user_id: str,
         channel_id: str | None = None,
     ) -> None:
+        _validate_member_role_channel(role_id, channel_id)
         request = Request(
             "PUT",
             self.adapter.get_api_base().joinpath(
@@ -2262,6 +2276,7 @@ class Bot(BaseBot):
         user_id: str,
         channel_id: str | None = None,
     ) -> None:
+        _validate_member_role_channel(role_id, channel_id)
         request = Request(
             "DELETE",
             self.adapter.get_api_base().joinpath(
@@ -2658,6 +2673,10 @@ class Bot(BaseBot):
         recommend_channels: list[RecommendChannel] | None = None,
     ) -> Announces:
         """创建频道公告（文档已标记【已下线】，仅作历史兼容保留）。"""
+        if message_id and not channel_id:
+            raise ValueError("message_id 有值时 channel_id 必填")
+        if recommend_channels is not None and len(recommend_channels) > 3:
+            raise ValueError("recommend_channels 最多 3 个")
         request = Request(
             "POST",
             self.adapter.get_api_base().joinpath("guilds", guild_id, "announces"),
@@ -2906,6 +2925,7 @@ class Bot(BaseBot):
         cookie: str | None = None,
         limit: int | None = None,
     ) -> GetReactionUsersReturn:
+        _validate_int_range(limit, name="limit", minimum=1, maximum=50)
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(
@@ -2917,7 +2937,10 @@ class Bot(BaseBot):
                 _stringify(type),
                 id,
             ),
-            params=exclude_none({"cookie": cookie, "limit": limit}),
+            # 文档：limit 只在首次请求（未携带 cookie）时设置
+            params=exclude_none(
+                {"cookie": cookie, "limit": limit if not cookie else None}
+            ),
         )
         return type_validate_python(
             GetReactionUsersReturn, await self._request(request)
@@ -3954,8 +3977,7 @@ class Bot(BaseBot):
         文档把 cursor/limit 列在“请求体”下，但请求示例与同组 GET 分页接口一致，
         走 query 参数。
         """
-        if limit is not None and not 1 <= limit <= 50:
-            raise ValueError("limit 必须为 1-50")
+        _validate_int_range(limit, name="limit", minimum=1, maximum=50)
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(
@@ -3991,12 +4013,21 @@ class Bot(BaseBot):
             raise ValueError("members 单次最多 20 个")
         now = datetime.now(timezone.utc)
         for member in members:
-            if not isinstance(member.mute_expire_at, str):
+            raw_expire_at = member.mute_expire_at
+            if raw_expire_at is None:
                 continue
+            if not isinstance(raw_expire_at, str):
+                continue
+            if not raw_expire_at:
+                if member.op == "del":
+                    continue
+                raise ValueError("mute_expire_at 不能为空")
             try:
-                expire_at = datetime.fromisoformat(member.mute_expire_at)
-            except ValueError:
-                continue
+                expire_at = _parse_rfc3339(raw_expire_at)
+            except ValueError as exc:
+                raise ValueError(
+                    f"mute_expire_at 不是合法的 RFC3339 时间：{raw_expire_at!r}"
+                ) from exc
             if expire_at.tzinfo is None:
                 expire_at = expire_at.astimezone()
             # 允许 1 分钟误差：timedelta 在模型校验时换算，到这里复核时已过了一小段时间
@@ -4019,8 +4050,7 @@ class Bot(BaseBot):
         cursor: str | None = None,
         limit: int | None = None,
     ) -> JoinRequestListReturn:
-        if limit is not None and not 1 <= limit <= 50:
-            raise ValueError("limit 必须为 1-50")
+        _validate_int_range(limit, name="limit", minimum=1, maximum=50)
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(
@@ -4066,8 +4096,7 @@ class Bot(BaseBot):
         cursor: str | None = None,
         limit: int | None = None,
     ) -> JoinApprovalStrategyListReturn:
-        if limit is not None and not 1 <= limit <= 50:
-            raise ValueError("limit 必须为 1-50")
+        _validate_int_range(limit, name="limit", minimum=1, maximum=50)
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(
@@ -4090,8 +4119,14 @@ class Bot(BaseBot):
         expire_at: str | None = None,
         remark: str | None = None,
     ) -> JoinApprovalStrategyReturn:
-        if (group_openids is None) == (group_ids is None):
+        has_openids = bool(group_openids)
+        has_ids = bool(group_ids)
+        if has_openids == has_ids:
             raise ValueError("group_openids 与 group_ids 必须二选一")
+        if not has_openids:
+            group_openids = None
+        if not has_ids:
+            group_ids = None
         if len(group_openids or group_ids or []) > 100:
             raise ValueError("group_openids/group_ids 最多 100 个")
         if remark is not None and len(remark) > 255:
@@ -4259,8 +4294,7 @@ class Bot(BaseBot):
         cursor: str | None = None,
         limit: int | None = None,
     ) -> GroupMemberBlacklistReturn:
-        if limit is not None and not 1 <= limit <= 100:
-            raise ValueError("limit 必须为 1-100")
+        _validate_int_range(limit, name="limit", minimum=1, maximum=100)
         request = Request(
             "GET",
             self.adapter.get_api_base().joinpath(
