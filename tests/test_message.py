@@ -1,7 +1,7 @@
 from nonebot.compat import type_validate_python
 
 from nonebot.adapters.qq.event import GroupMessageCreateEvent
-from nonebot.adapters.qq.message import Message
+from nonebot.adapters.qq.message import Message, MessageSegment
 from nonebot.adapters.qq.models import (
     Attachment,
     GroupMentionEveryone,
@@ -712,3 +712,51 @@ def test_group_mention_everyone_accepts_is_you_false_from_raw():
     )
 
     assert isinstance(everyone, GroupMentionEveryone)
+
+
+def test_message_and_segment_add_parse_string_like_construct():
+    assert [seg.type for seg in Message("a") + "<emoji:4>"] == ["text", "emoji"]
+    assert [seg.type for seg in "<emoji:4>" + Message("a")] == ["emoji", "text"]
+    assert [seg.type for seg in MessageSegment.text("a") + "<emoji:4>"] == [
+        "text",
+        "emoji",
+    ]
+    assert [seg.type for seg in "<emoji:4>" + MessageSegment.text("a")] == [
+        "emoji",
+        "text",
+    ]
+
+
+def test_top_level_102_parallel_message_is_expanded():
+    message = QQMessage(
+        id="1",
+        content="",
+        timestamp="2024-01-01T00:00:00+00:00",
+        message_type=102,
+        parallel_message={
+            "msg_nodes": [
+                {"message_type": 0, "content": "a"},
+                {"message_type": 0, "content": "b"},
+            ]
+        },
+        msg_elements=[{"content": "extra"}],
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert result.extract_plain_text() == "a\nb"
+
+
+def test_top_level_102_empty_parallel_message_falls_back_to_msg_elements():
+    message = QQMessage(
+        id="1",
+        content="",
+        timestamp="2024-01-01T00:00:00+00:00",
+        message_type=102,
+        parallel_message={"msg_nodes": []},
+        msg_elements=[{"content": "fallback"}],
+    )
+
+    result = Message.from_qq_message(message)
+
+    assert result.extract_plain_text() == "fallback"

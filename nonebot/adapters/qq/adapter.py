@@ -50,6 +50,8 @@ from .store import audit_result
 from .utils import API, log
 
 RECONNECT_INTERVAL = 3.0
+# Webhook 签名时间戳允许的最大偏差（秒），用于拒绝过期请求重放
+WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 300.0
 # 文档：error-trace/websocket — 4008/4009 可继续 Resume；4000~4999 中其余 QQ
 # 错误码需重新 Identify（错误码表把 4001/4002/4010~4014 标为不可重试 IDENTIFY，
 # 但「简单处理逻辑」称其他错误重新发起 Identify，这里按后者处理）；
@@ -213,6 +215,7 @@ class _SessionStartLimiter:
             return
         permit.state = "consumed"
         self._pending.discard(permit)
+        self._refresh_remaining(time.monotonic())
         self._wake_waiters()
 
     async def release(self, permit: _SessionPermit) -> None:
@@ -819,6 +822,15 @@ class Adapter(BaseAdapter):
             return Response(400, content="Missing request content")
 
         try:
+            timestamp_value = int(timestamp)
+        except (TypeError, ValueError):
+            log("WARNING", "Signature timestamp is not an integer")
+            return Response(403, content="Invalid signature timestamp")
+        if abs(time.time() - timestamp_value) > WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS:
+            log("WARNING", "Signature timestamp is outside tolerance")
+            return Response(403, content="Invalid signature timestamp")
+
+        try:
             private_key = self._get_ed25519_key(bot)
             public_key = private_key.public_key()
         except Exception as e:
@@ -827,7 +839,7 @@ class Adapter(BaseAdapter):
 
         try:
             signature = binascii.unhexlify(signature)
-        except binascii.Error:
+        except (binascii.Error, ValueError):
             log("WARNING", "Signature is not valid hex")
             return Response(403, content="Invalid signature")
         if len(signature) != 64 or signature[63] & 224 != 0:

@@ -228,17 +228,13 @@ class MessageSegment(BaseMessageSegment["Message"]):
     def __add__(
         self, other: Union[str, "MessageSegment", Iterable["MessageSegment"]]
     ) -> "Message":
-        return Message(self) + (
-            MessageSegment.text(other) if isinstance(other, str) else other
-        )
+        return Message(self) + other
 
     @override
     def __radd__(
         self, other: Union[str, "MessageSegment", Iterable["MessageSegment"]]
     ) -> "Message":
-        return (
-            MessageSegment.text(other) if isinstance(other, str) else Message(other)
-        ) + self
+        return Message(other) + self
 
     @override
     def is_text(self) -> bool:
@@ -658,15 +654,11 @@ class Message(BaseMessage[MessageSegment]):
 
     @override
     def __add__(self, other: str | MessageSegment | Iterable[MessageSegment]) -> Self:
-        return super().__add__(
-            MessageSegment.text(other) if isinstance(other, str) else other
-        )
+        return super().__add__(other)
 
     @override
     def __radd__(self, other: str | MessageSegment | Iterable[MessageSegment]) -> Self:
-        return super().__radd__(
-            MessageSegment.text(other) if isinstance(other, str) else other
-        )
+        return super().__radd__(other)
 
     @staticmethod
     @override
@@ -794,7 +786,7 @@ class Message(BaseMessage[MessageSegment]):
         parallel_message = message.parallel_message
         parallel_expanded = False
         if parallel_message is not None and (
-            message.message_type == 101
+            message.message_type in (101, 102)
             or (expand_children and message.message_type is None)
         ):
             before_count = len(msg)
@@ -859,7 +851,8 @@ class Message(BaseMessage[MessageSegment]):
         if message.msg_elements and (
             # 103 的 msg_elements 是被引用内容，即使同时带 parallel_message 也要展开
             message.message_type == 103
-            or (message.message_type == 102 and parallel_message is None)
+            # 101/102 若 parallel_message 为空同样回退到 msg_elements
+            or (message.message_type in (101, 102) and not parallel_expanded)
             # 递归子元素可能省略 message_type；若已展开 parallel_message 则不再
             # 重复展开 msg_elements
             or (expand_children and not parallel_expanded)

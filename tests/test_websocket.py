@@ -898,6 +898,23 @@ async def test_session_start_limiter_acquire_waits_for_inflight_permit_release()
 
 
 @pytest.mark.asyncio
+async def test_session_start_limiter_consume_refreshes_after_reset(fake_clock):
+    limiter = _SessionStartLimiter(
+        remaining=1, max_concurrency=10, total=2, reset_after_ms=1000
+    )
+    permit = await limiter.acquire()
+    assert permit
+    assert limiter.remaining == 0
+
+    fake_clock.now = 2.0
+    limiter.consume(permit)
+
+    assert limiter.remaining == 2
+    assert await limiter.acquire()
+    assert limiter.remaining == 1
+
+
+@pytest.mark.asyncio
 async def test_session_start_limiter_consume_unblocks_pending_waiter():
     limiter = _single_session_limiter()
     permit = await limiter.acquire()

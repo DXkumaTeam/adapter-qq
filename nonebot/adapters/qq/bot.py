@@ -39,6 +39,7 @@ from .event import (
     DirectMessageCreateEvent,
     Event,
     ForumEvent,
+    ForumPublishAuditResult,
     FriendAddEvent,
     GroupAddRobotEvent,
     GroupAtMessageCreateEvent,
@@ -50,7 +51,6 @@ from .event import (
     GuildMessageEvent,
     InteractionCreateEvent,
     MessageReactionEvent,
-    OpenForumEvent,
     QQMessageEvent,
     ReadyEvent,
 )
@@ -311,15 +311,19 @@ def _default_file_name(
     return DEFAULT_FILENAMES.get(file_type, DEFAULT_FILENAME)
 
 
-def _file_data_size(file_data: bytes | str) -> int:
+def _decode_file_data(file_data: bytes | str) -> bytes:
     if isinstance(file_data, bytes):
-        return len(file_data)
-    # str 按 base64 解码后的二进制大小计算（容忍换行/空白），
-    # 无法解码时退回 UTF-8 字节长度
+        return file_data
+    # str 按 base64 解码后的二进制内容处理（容忍换行/空白），
+    # 无法解码时退回 UTF-8 字节内容
     try:
-        return len(b64decode("".join(file_data.split()), validate=True))
+        return b64decode("".join(file_data.split()), validate=True)
     except (binascii.Error, ValueError):
-        return len(file_data.encode())
+        return file_data.encode()
+
+
+def _file_data_size(file_data: bytes | str) -> int:
+    return len(_decode_file_data(file_data))
 
 
 def _validate_file_type(file_type: int | None) -> None:
@@ -879,10 +883,17 @@ class Bot(BaseBot):
     ) -> dict[str, Any]:
         kwargs = {}
         content = message.extract_content(escape_text) or None
+        if content is not None and not content.strip():
+            content = None
         if content is None and (ark_data := message["ark_data"]):
             # 接收侧卡片没有可回传的 ark 模板，退化为可读文本，避免空消息
             card = ark_data[-1].data["ark_data"]
-            content = card.prompt or (f"[{card.ark_name}]" if card.ark_name else None)
+            prompt = card.prompt.strip() if card.prompt else ""
+            content = (
+                card.prompt
+                if prompt
+                else f"[{card.ark_name or card.ark_type or '卡片'}]"
+            )
         kwargs["content"] = content
         if embed := (message["embed"] or None):
             kwargs["embed"] = embed[-1].data["embed"]
@@ -891,11 +902,15 @@ class Bot(BaseBot):
         if markdown := (message["markdown"] or None):
             kwargs["markdown"] = markdown[-1].data["markdown"]
         if reference := (message["reference"] or None):
-            kwargs["message_reference"] = reference[-1].data["reference"]
-            if msg_ref_id and not reference[-1].data["reference"].message_id.startswith(
-                "REFIDX"
-            ):
-                kwargs["message_reference"] = MessageReference(message_id=msg_ref_id)
+            ref = reference[-1].data["reference"]
+            # 非消息 ID 格式的占位符（空串、PLACEHOLDER 等）填入当前事件的
+            # msg_idx；显式引用 ID（REFIDX_.../ROBOT1.0_...）与忽略错误标志保留
+            if msg_ref_id and not ref.message_id.startswith(("REFIDX", "ROBOT1.0_")):
+                ref = MessageReference(
+                    message_id=msg_ref_id,
+                    ignore_get_message_error=ref.ignore_get_message_error,
+                )
+            kwargs["message_reference"] = ref
         if keyboard := (message["keyboard"] or None):
             kwargs["keyboard"] = keyboard[-1].data["keyboard"]
         if card := (message["card"] or None):
@@ -1008,23 +1023,27 @@ class Bot(BaseBot):
                 )
 
     @staticmethod
-    def _check_duplicate_segments(message: Message) -> None:
+    def _check_duplicate_segments(
+        message: Message, *, segment_types: tuple[str, ...] | None = None
+    ) -> None:
         """_extract_send_message 对这些字段都是 xxx[-1] 只取最后一个，多个同类型
         段共存时前面的会被静默丢弃；markdown 单独处理（合并/报错），这里拦掉
         其余字段的重复段。
         """
-        for seg_type in (
-            "embed",
-            "ark",
-            "ark_data",
-            "reference",
-            "keyboard",
-            "card",
-            "input_notify",
-            "stream",
-            "prompt_keyboard",
-            "action_button",
-        ):
+        if segment_types is None:
+            segment_types = (
+                "embed",
+                "ark",
+                "ark_data",
+                "reference",
+                "keyboard",
+                "card",
+                "input_notify",
+                "stream",
+                "prompt_keyboard",
+                "action_button",
+            )
+        for seg_type in segment_types:
             if len(message[seg_type]) > 1:
                 raise MessageSegmentConflict(
                     f"一条消息里不能包含多个 {seg_type} 段：QQ 官方 API 只会使用"
@@ -1036,7 +1055,7 @@ class Bot(BaseBot):
         """markdown/ark 与文本类段的互斥：自由文本转义不可靠不能隐式合并，ark
         是结构化卡片数据无法合并，模板 markdown 没有自由文本位置。
         """
-        text_segs = message["text"]
+        text_segs = [seg for seg in message["text"] if seg.data.get("text", "").strip()]
         text_like = (
             text_segs + Bot._mergeable_tag_segments(message) + message["ark_data"]
         )
@@ -1173,7 +1192,7 @@ class Bot(BaseBot):
 
         def other_content(include_keyboard: bool = True) -> bool:
             return bool(
-                message["text"]
+                any(seg.data.get("text", "").strip() for seg in message["text"])
                 or message["mention_user"]
                 or message["mention_everyone"]
                 or message["mention_channel"]
@@ -1311,10 +1330,13 @@ class Bot(BaseBot):
         if msg_type != 7:
             return None
         media_kwargs = self._extract_qq_media(message, is_group=is_group)
-        chunked = (
-            isinstance(media_kwargs.get("file_data"), bytes)
-            and len(media_kwargs["file_data"]) > FILE_UPLOAD_DIRECT_LIMIT
-        )
+        file_data = media_kwargs.get("file_data")
+        chunked = False
+        if isinstance(file_data, (bytes, str)):
+            decoded = _decode_file_data(file_data)
+            if len(decoded) > FILE_UPLOAD_DIRECT_LIMIT:
+                chunked = True
+                media_kwargs["file_data"] = decoded
         if is_group:
             assert group_openid is not None
             if chunked:
@@ -1343,6 +1365,19 @@ class Bot(BaseBot):
         """子频道/DMS 共用的前置处理：准备消息、删除不支持的段并校验非空。"""
         message = self._prepare_message(message)
         self._check_guild_media(message)
+        self._check_duplicate_segments(
+            message,
+            segment_types=(
+                "embed",
+                "ark",
+                "ark_data",
+                "reference",
+                "keyboard",
+                "markdown",
+                "image",
+                "file_image",
+            ),
+        )
         kwargs = self._extract_send_message(message=message, escape_text=True)
         # 频道的发送字段表未列 keyboard，这里保留透传兼容
         for key in _UNSUPPORTED_SEGMENTS_BY_TARGET["guild"]:
@@ -1407,6 +1442,8 @@ class Bot(BaseBot):
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=True
         )
+        if msg_id is not None and event_id is not None:
+            raise ValueError("msg_id 与 event_id 必须二选一")
         if stream := kwargs.pop("stream", None):
             # stream 段走独立的流式消息接口，该接口只有 content_raw 字段；
             # 先判断再上传媒体，避免拒绝前白传一遍文件
@@ -1462,15 +1499,20 @@ class Bot(BaseBot):
                 suggest_prompt=suggest_prompt,
             )
         msg_type = self._resolve_qq_msg_type(message, kwargs, is_group=False)
-        kwargs["media"] = await self._build_qq_media(
-            message, msg_type=msg_type, is_group=False, openid=openid
-        )
         # 普通消息接口的主动唤醒与被动回复互斥；流式接口允许 is_wakeup 搭配
         # msg_id（文档：is_wakeup=true 时跳过有效期校验）。
-        if is_wakeup and (msg_id or event_id):
+        if is_wakeup and (msg_id is not None or event_id is not None):
             raise MessageSegmentConflict(
                 "is_wakeup 不能与 msg_id/event_id 同时使用：主动唤醒与被动回复互斥"
             )
+        suggest_json = _dump_suggest_prompt(suggest_prompt)
+        if suggest_json is not None and msg_type not in (0, 2):
+            raise ValueError(
+                "suggest_prompt 只能用于文本或 Markdown 消息（msg_type=0/2）"
+            )
+        kwargs["media"] = await self._build_qq_media(
+            message, msg_type=msg_type, is_group=False, openid=openid
+        )
 
         return await self.post_c2c_messages(
             openid=openid,
@@ -1498,6 +1540,8 @@ class Bot(BaseBot):
         kwargs = self._extract_send_message(
             message=message, msg_ref_id=msg_ref_id, escape_text=True
         )
+        if msg_id is not None and event_id is not None:
+            raise ValueError("msg_id 与 event_id 必须二选一")
         msg_type = self._resolve_qq_msg_type(message, kwargs, is_group=True)
         kwargs["media"] = await self._build_qq_media(
             message,
@@ -1572,8 +1616,11 @@ class Bot(BaseBot):
                 message=message,
                 event_id=event.event_id,
             )
-        elif isinstance(event, (MessageReactionEvent, ForumEvent, OpenForumEvent)):
-            # 文档允许反应与论坛事件携带 event_id 在子频道被动回复
+        elif isinstance(event, (MessageReactionEvent, ForumEvent)) and not isinstance(
+            event, ForumPublishAuditResult
+        ):
+            # 文档允许反应与论坛主题/帖子/回复事件携带 event_id 在子频道被动回复；
+            # FORUM_PUBLISH_AUDIT_RESULT 与 OPEN_FORUM_* 未列入支持列表
             return await self.send_to_channel(
                 channel_id=event.channel_id,
                 message=message,
@@ -1671,11 +1718,12 @@ class Bot(BaseBot):
                 raise parse_error
             data = parsed
             # 平台可能以 2xx + 非零 err_code（或鉴权接口的 code）表示业务失败
-            code = (
-                data.get("err_code", data.get("code", 0))
-                if isinstance(data, dict)
-                else 0
-            )
+            if isinstance(data, dict):
+                code = data.get("err_code")
+                if code is None:
+                    code = data.get("code", 0)
+            else:
+                code = 0
             if code not in (None, 0, "0"):
                 raise ActionFailed(response, body=body)
             return data
@@ -2288,6 +2336,26 @@ class Bot(BaseBot):
             params = {"json": data}
         return params
 
+    @staticmethod
+    def _check_guild_message_content(
+        *,
+        content: str | None,
+        embed: MessageEmbed | None,
+        ark: MessageArk | None,
+        image: str | None,
+        file_image: bytes | IO[bytes] | None,
+        markdown: MessageMarkdown | None,
+    ) -> None:
+        if not (
+            (content is not None and content.strip())
+            or embed is not None
+            or ark is not None
+            or image is not None
+            or file_image is not None
+            or markdown is not None
+        ):
+            raise ValueError("子频道/DMS 消息至少需要一个内容字段")
+
     @API
     async def post_messages(
         self,
@@ -2304,6 +2372,14 @@ class Bot(BaseBot):
         event_id: str | None = None,
         keyboard: MessageKeyboard | None = None,
     ) -> GuildMessage:
+        self._check_guild_message_content(
+            content=content,
+            embed=embed,
+            ark=ark,
+            image=image,
+            file_image=file_image,
+            markdown=markdown,
+        )
         params = self._parse_send_message(
             {
                 "content": content,
@@ -2381,6 +2457,14 @@ class Bot(BaseBot):
         event_id: str | None = None,
         keyboard: MessageKeyboard | None = None,
     ) -> GuildMessage:
+        self._check_guild_message_content(
+            content=content,
+            embed=embed,
+            ark=ark,
+            image=image,
+            file_image=file_image,
+            markdown=markdown,
+        )
         params = self._parse_send_message(
             {
                 "content": content,
@@ -3202,29 +3286,55 @@ class Bot(BaseBot):
             [int, str, bytes, asyncio.Semaphore, UploadConfig], Awaitable[None]
         ],
     ) -> None:
-        semaphore = asyncio.Semaphore(prepare.upload_config.concurrency)
-        tasks = []
+        parts = sorted(prepare.parts, key=lambda part: part.index)
+        if [part.index for part in parts] != list(range(len(parts))):
+            raise ValueError("上传分片 index 必须从 0 开始且连续不重复")
+        chunks: list[tuple[int, str, bytes]] = []
         offset = 0
-        for part in prepare.parts:
-            size = int(part.block_size or prepare.block_size)
-            tasks.append(
-                asyncio.create_task(
-                    make_part(
-                        part.index,
-                        part.presigned_url,
-                        file_data[offset : offset + size],
-                        semaphore,
-                        prepare.upload_config,
-                    )
+        for part in parts:
+            raw_size = part.block_size or prepare.block_size
+            try:
+                size = int(raw_size)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"上传分片 {part.index} 的 block_size 无效：{raw_size!r}"
+                ) from exc
+            if size <= 0:
+                raise ValueError(f"上传分片 {part.index} 的 block_size 必须大于 0")
+            chunks.append(
+                (
+                    part.index,
+                    part.presigned_url,
+                    file_data[offset : offset + size],
                 )
             )
             offset += size
+        if offset != len(file_data):
+            raise ValueError(
+                f"上传分片总大小 {offset} 与文件大小 {len(file_data)} 不一致"
+            )
+        semaphore = asyncio.Semaphore(max(prepare.upload_config.concurrency, 1))
+        tasks: list[asyncio.Task[None]] = []
         try:
+            for index, presigned_url, chunk in chunks:
+                tasks.append(
+                    asyncio.create_task(
+                        make_part(
+                            index,
+                            presigned_url,
+                            chunk,
+                            semaphore,
+                            prepare.upload_config,
+                        )
+                    )
+                )
             await asyncio.gather(*tasks)
         finally:
             for task in tasks:
                 if not task.done():
                     task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
 
     @API
     async def post_c2c_upload_prepare(

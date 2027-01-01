@@ -177,7 +177,12 @@ class Role(BaseModel):
 class GetGuildRolesReturn(BaseModel):
     guild_id: str
     roles: list[Role]
-    role_num_limit: int
+    role_num_limit: str
+
+    @field_validator("role_num_limit", mode="before")
+    @classmethod
+    def normalize_role_num_limit(cls, v: Any):
+        return _str_if_int(v)
 
 
 class PostGuildRoleReturn(BaseModel):
@@ -704,6 +709,7 @@ __all__ = [
     "ParagraphProps",
     "PatchGuildRoleReturn",
     "PinsMessage",
+    "PlatImage",
     "Post",
     "PostGuildRoleReturn",
     "PostInfo",

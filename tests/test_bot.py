@@ -155,6 +155,26 @@ def test_media_with_blank_text_is_allowed():
     assert result["image"]
 
 
+def test_markdown_with_blank_text_is_allowed():
+    message = MessageSegment.markdown("**hi**") + MessageSegment.text("  ")
+
+    result = Bot._resolve_message_conflicts(message, is_group=False)
+
+    assert result["markdown"]
+
+
+def test_card_and_input_notify_with_blank_text_are_allowed():
+    for exclusive in (
+        MessageSegment.card(_card_segment()),
+        MessageSegment.input_notify(InputNotify()),
+    ):
+        message = MessageSegment.text("  ") + exclusive
+
+        result = Bot._resolve_message_conflicts(message, is_group=False)
+
+        assert result[exclusive.type]
+
+
 def test_media_with_ark_conflict():
     message = MessageSegment.image("https://example.com/a.png") + MessageSegment.ark(
         MessageArk(template_id=1, kv=[])

@@ -727,6 +727,7 @@ __all__ = [
     "SetMemberMuteState",
     "SubscribeMsgTemplateResult",
     "UploadConfig",
+    "UploadPartItem",
     "UserInfoReturn",
     "UserQQMessage",
     "VerifyInfo",
