@@ -152,19 +152,19 @@ class Event(BaseEvent):
     # event id from payload id
     event_id: str | None = None
 
-    @override
-    def get_type(self) -> str:
+    def _event_type_name(self) -> str:
         event_type = getattr(self, "__type__", None)
         if isinstance(event_type, EventType):
             return event_type.value
         return str(event_type) if event_type is not None else "unknown"
 
     @override
+    def get_type(self) -> str:
+        return self._event_type_name()
+
+    @override
     def get_event_name(self) -> str:
-        event_type = getattr(self, "__type__", None)
-        if isinstance(event_type, EventType):
-            return event_type.value
-        return str(event_type) if event_type is not None else "unknown"
+        return self._event_type_name()
 
     @override
     def get_event_description(self) -> str:

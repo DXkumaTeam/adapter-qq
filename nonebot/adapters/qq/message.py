@@ -784,9 +784,14 @@ class Message(BaseMessage[MessageSegment]):
         #         "message": message.msg_elements[0]
         #     }))
         parallel_message = message.parallel_message
-        expand_parallel = parallel_message is not None and (
-            message.message_type in (101, 102)
+        is_parallel_message_type = message.message_type in (101, 102)
+        should_expand_parallel = parallel_message is not None and (
+            is_parallel_message_type
             or (expand_children and message.message_type is None)
+        )
+        # 102 聊天记录与 msg_elements 路径一致，先放正文再放并行记录内容
+        expand_parallel_after_content = (
+            should_expand_parallel and message.message_type == 102
         )
         parallel_expanded = False
 
@@ -803,13 +808,12 @@ class Message(BaseMessage[MessageSegment]):
                     msg.extend(cls._from_qq_message(element, expand_children=True))
             return len(msg) > before_count
 
-        # 102 聊天记录与 msg_elements 路径一致，先放正文再放并行记录内容
-        if expand_parallel and message.message_type != 102:
+        if should_expand_parallel and not expand_parallel_after_content:
             parallel_expanded = extend_parallel()
         cls._extend_qq_content(
             msg, message.content, message.attachments, message.ark_data
         )
-        if expand_parallel and message.message_type == 102:
+        if expand_parallel_after_content:
             parallel_expanded = extend_parallel()
 
         group_mentions: list[GroupMentionUser] = []
@@ -856,15 +860,13 @@ class Message(BaseMessage[MessageSegment]):
                     at.data["is_you"] = mention.is_you
 
         # 引用/聊天记录内容放在最后，避免其中的 @ 提前占位、压掉正文的结构化
-        # mentions 与 @全体成员
+        # mentions 与 @全体成员。103 的 msg_elements 是被引用内容，即使同时带
+        # parallel_message 也要展开；101/102 若 parallel_message 为空同样回退到
+        # msg_elements；递归子元素可能省略 message_type，若已展开 parallel_message
+        # 则不再重复展开 msg_elements
         if message.msg_elements and (
-            # 103 的 msg_elements 是被引用内容，即使同时带 parallel_message 也要展开
             message.message_type == 103
-            # 101/102 若 parallel_message 为空同样回退到 msg_elements
-            or (message.message_type in (101, 102) and not parallel_expanded)
-            # 递归子元素可能省略 message_type；若已展开 parallel_message 则不再
-            # 重复展开 msg_elements
-            or (expand_children and not parallel_expanded)
+            or ((is_parallel_message_type or expand_children) and not parallel_expanded)
         ):
             for index, element in enumerate(message.msg_elements):
                 # 103 的元素是被引用内容，与本条正文之间用换行隔开

@@ -73,6 +73,14 @@ def test_message_segment_conflict_is_exported_from_package_root():
     assert ExportedConflict is MessageSegmentConflict
 
 
+def test_message_segment_conflict_is_value_error():
+    error = MessageSegmentConflict("conflict")
+
+    assert isinstance(error, ValueError)
+    assert error.adapter_name == "qq"
+    assert error.msg == "conflict"
+
+
 # --- 违反互斥限制的组合：应当报错 ---
 
 

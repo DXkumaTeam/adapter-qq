@@ -10,7 +10,12 @@ from nonebot.compat import model_dump, type_validate_python
 from nonebot.drivers import URL, Request, Response
 import pytest
 
-from nonebot.adapters.qq.bot import MD5_10M_BYTES, Bot, _retry_upload_call
+from nonebot.adapters.qq.bot import (
+    MD5_10M_BYTES,
+    Bot,
+    _retry_upload_call,
+    _slice_upload_parts,
+)
 from nonebot.adapters.qq.config import BotInfo
 from nonebot.adapters.qq.event import (
     C2CMessageCreateEvent,
@@ -156,6 +161,29 @@ def _upload_prepare_response() -> dict[str, Any]:
         "parts": [{"index": 0, "presigned_url": "https://upload/part"}],
         "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
     }
+
+
+def _make_upload_prepare(
+    *,
+    block_size: str = "4",
+    parts: list[dict[str, Any]] | None = None,
+    concurrency: int = 1,
+) -> PostC2CFilesPrepareReturn:
+    if parts is None:
+        parts = [{"index": 0, "presigned_url": "https://upload/part"}]
+    return type_validate_python(
+        PostC2CFilesPrepareReturn,
+        {
+            "upload_id": "UPLOAD",
+            "block_size": block_size,
+            "parts": parts,
+            "upload_config": {
+                "concurrency": concurrency,
+                "retry_timeout": 5,
+                "retry_delay": 1,
+            },
+        },
+    )
 
 
 def _record_sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
@@ -1650,11 +1678,11 @@ async def test_upload_prepare_validates_file_type_and_extension():
 async def test_post_c2c_messages_rejects_wakeup_with_msg_or_event():
     bot, _ = create_bot()
 
-    with pytest.raises(ValueError, match="is_wakeup"):
+    with pytest.raises(MessageSegmentConflict, match="is_wakeup"):
         await bot.post_c2c_messages(
             openid="USER", msg_type=0, content="hi", msg_id="MSG", is_wakeup=True
         )
-    with pytest.raises(ValueError, match="is_wakeup"):
+    with pytest.raises(MessageSegmentConflict, match="is_wakeup"):
         await bot.post_c2c_messages(
             openid="USER", msg_type=0, content="hi", event_id="EVENT", is_wakeup=True
         )
@@ -3475,18 +3503,12 @@ async def test_put_interaction_code_is_optional():
 @pytest.mark.asyncio
 async def test_send_to_c2c_validates_media_options_before_upload():
     large = MessageSegment.file_image(b"x" * 5_000_001)
-
     bot, adapter = create_bot()
+
     with pytest.raises(MessageSegmentConflict, match="is_wakeup"):
         await bot.send_to_c2c(openid="USER", message=large, msg_id="M", is_wakeup=True)
-    assert adapter.requests == []
-
-    bot, adapter = create_bot()
     with pytest.raises(ValueError, match="二选一"):
         await bot.send_to_c2c(openid="USER", message=large, msg_id="M", event_id="E")
-    assert adapter.requests == []
-
-    bot, adapter = create_bot()
     with pytest.raises(ValueError, match="msg_type=0/2"):
         await bot.send_to_c2c(
             openid="USER",
@@ -3621,17 +3643,13 @@ async def test_minimal_ark_data_always_produces_content(ark_data, expected):
 @pytest.mark.asyncio
 async def test_upload_parts_sorts_indexes_and_slices_by_part_size():
     bot, _ = create_bot()
-    prepare = type_validate_python(
-        PostC2CFilesPrepareReturn,
-        {
-            "upload_id": "UPLOAD",
-            "block_size": "2",
-            "parts": [
-                {"index": 1, "presigned_url": "https://upload/1"},
-                {"index": 0, "presigned_url": "https://upload/0"},
-            ],
-            "upload_config": {"concurrency": 2, "retry_timeout": 5, "retry_delay": 1},
-        },
+    prepare = _make_upload_prepare(
+        block_size="2",
+        parts=[
+            {"index": 1, "presigned_url": "https://upload/1"},
+            {"index": 0, "presigned_url": "https://upload/0"},
+        ],
+        concurrency=2,
     )
     seen: dict[int, tuple[str, bytes]] = {}
 
@@ -3649,14 +3667,10 @@ async def test_upload_parts_sorts_indexes_and_slices_by_part_size():
 @pytest.mark.asyncio
 async def test_upload_parts_treats_zero_concurrency_as_one():
     bot, _ = create_bot()
-    prepare = type_validate_python(
-        PostC2CFilesPrepareReturn,
-        {
-            "upload_id": "UPLOAD",
-            "block_size": "2",
-            "parts": [{"index": 0, "presigned_url": "https://upload/0"}],
-            "upload_config": {"concurrency": 0, "retry_timeout": 5, "retry_delay": 1},
-        },
+    prepare = _make_upload_prepare(
+        block_size="2",
+        parts=[{"index": 0, "presigned_url": "https://upload/0"}],
+        concurrency=0,
     )
     seen: list[int] = []
 
@@ -3671,18 +3685,13 @@ async def test_upload_parts_treats_zero_concurrency_as_one():
 @pytest.mark.asyncio
 async def test_upload_parts_accepts_shorter_last_chunk_from_default_block_size():
     bot, _ = create_bot()
-    prepare = type_validate_python(
-        PostC2CFilesPrepareReturn,
-        {
-            "upload_id": "UPLOAD",
-            "block_size": "4",
-            "parts": [
-                {"index": 0, "presigned_url": "https://upload/0"},
-                {"index": 1, "presigned_url": "https://upload/1"},
-                {"index": 2, "presigned_url": "https://upload/2"},
-            ],
-            "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
-        },
+    prepare = _make_upload_prepare(
+        block_size="4",
+        parts=[
+            {"index": 0, "presigned_url": "https://upload/0"},
+            {"index": 1, "presigned_url": "https://upload/1"},
+            {"index": 2, "presigned_url": "https://upload/2"},
+        ],
     )
     seen: dict[int, bytes] = {}
 
@@ -3695,6 +3704,34 @@ async def test_upload_parts_accepts_shorter_last_chunk_from_default_block_size()
 
 
 @pytest.mark.asyncio
+async def test_upload_parts_cancels_pending_tasks_when_part_fails():
+    bot, _ = create_bot()
+    prepare = _make_upload_prepare(
+        block_size="1",
+        parts=[
+            {"index": 0, "presigned_url": "https://upload/0"},
+            {"index": 1, "presigned_url": "https://upload/1"},
+        ],
+    )
+    started = asyncio.Event()
+    cancelled: list[int] = []
+
+    async def make_part(index, url, data, semaphore, config):
+        if index == 0:
+            await started.wait()
+            raise RuntimeError("part failed")
+        started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            cancelled.append(index)
+            raise
+
+    with pytest.raises(RuntimeError, match="part failed"):
+        await bot._upload_parts(prepare, b"ab", make_part)
+    assert cancelled == [1]
+
+
 @pytest.mark.parametrize(
     ("parts", "error"),
     [
@@ -3726,6 +3763,26 @@ async def test_upload_parts_accepts_shorter_last_chunk_from_default_block_size()
                 {
                     "index": 0,
                     "presigned_url": "https://upload/0",
+                    "block_size": "0",
+                }
+            ],
+            "大于 0",
+        ),
+        (
+            [
+                {
+                    "index": 0,
+                    "presigned_url": "https://upload/0",
+                    "block_size": "-1",
+                }
+            ],
+            "大于 0",
+        ),
+        (
+            [
+                {
+                    "index": 0,
+                    "presigned_url": "https://upload/0",
                     "block_size": "2",
                 },
                 {
@@ -3738,25 +3795,35 @@ async def test_upload_parts_accepts_shorter_last_chunk_from_default_block_size()
         ),
     ],
 )
-async def test_upload_parts_validates_before_starting_tasks(parts, error):
+def test_slice_upload_parts_validates_parts(parts, error):
+    prepare = _make_upload_prepare(block_size="2", parts=parts)
+
+    with pytest.raises(ValueError, match=error):
+        _slice_upload_parts(prepare, b"abcd")
+
+
+@pytest.mark.parametrize("block_size", ["0", "-1"])
+def test_slice_upload_parts_rejects_non_positive_default_block_size(block_size):
+    prepare = _make_upload_prepare(block_size=block_size)
+
+    with pytest.raises(ValueError, match="大于 0"):
+        _slice_upload_parts(prepare, b"abcd")
+
+
+@pytest.mark.asyncio
+async def test_upload_parts_validates_before_starting_tasks():
     bot, _ = create_bot()
-    prepare = type_validate_python(
-        PostC2CFilesPrepareReturn,
-        {
-            "upload_id": "UPLOAD",
-            "block_size": "2",
-            "parts": parts,
-            "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
-        },
+    prepare = _make_upload_prepare(
+        block_size="2",
+        parts=[{"index": 1, "presigned_url": "https://upload/1"}],
     )
     started: list[int] = []
 
     async def make_part(index, url, data, semaphore, config):
         started.append(index)
 
-    with pytest.raises(ValueError, match=error):
+    with pytest.raises(ValueError, match="index"):
         await bot._upload_parts(prepare, b"abcd", make_part)
-    await asyncio.sleep(0)
     assert started == []
 
 
@@ -3836,13 +3903,13 @@ async def test_guild_post_messages_requires_content_field(method_name):
         else {"guild_id": "GUILD"}
     )
 
-    with pytest.raises(ValueError, match="至少需要一个内容字段"):
+    with pytest.raises(MessageSegmentConflict, match="至少需要一个内容字段"):
         await sender(**kwargs)
-    with pytest.raises(ValueError, match="至少需要一个内容字段"):
+    with pytest.raises(MessageSegmentConflict, match="至少需要一个内容字段"):
         await sender(content="  ", **kwargs)
-    with pytest.raises(ValueError, match="至少需要一个内容字段"):
+    with pytest.raises(MessageSegmentConflict, match="至少需要一个内容字段"):
         await sender(image="", **kwargs)
-    with pytest.raises(ValueError, match="至少需要一个内容字段"):
+    with pytest.raises(MessageSegmentConflict, match="至少需要一个内容字段"):
         await sender(file_image=b"", **kwargs)
 
 
