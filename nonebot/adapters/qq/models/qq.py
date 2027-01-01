@@ -499,7 +499,9 @@ class GroupAction(BaseModel):
 
     @after_model_validator
     def check_groups(self):
-        if (self.group_openids is None) == (self.group_ids is None):
+        has_openids = bool(self.group_openids)
+        has_ids = bool(self.group_ids)
+        if has_openids == has_ids:
             raise ValueError("group_openids 与 group_ids 必须二选一")
         groups = self.group_openids or self.group_ids or []
         if len(groups) > 100:
