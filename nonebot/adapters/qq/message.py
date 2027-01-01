@@ -790,7 +790,7 @@ class Message(BaseMessage[MessageSegment]):
             or (expand_children and message.message_type is None)
         )
         # 102 聊天记录与 msg_elements 路径一致，先放正文再放并行记录内容
-        expand_parallel_after_content = (
+        is_parallel_after_content = (
             should_expand_parallel and message.message_type == 102
         )
         parallel_expanded = False
@@ -808,12 +808,12 @@ class Message(BaseMessage[MessageSegment]):
                     msg.extend(cls._from_qq_message(element, expand_children=True))
             return len(msg) > before_count
 
-        if should_expand_parallel and not expand_parallel_after_content:
+        if should_expand_parallel and not is_parallel_after_content:
             parallel_expanded = extend_parallel()
         cls._extend_qq_content(
             msg, message.content, message.attachments, message.ark_data
         )
-        if expand_parallel_after_content:
+        if is_parallel_after_content:
             parallel_expanded = extend_parallel()
 
         group_mentions: list[GroupMentionUser] = []

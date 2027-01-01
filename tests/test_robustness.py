@@ -80,11 +80,6 @@ def _webhook_context(secret: str = "SECRET") -> tuple[Adapter, SimpleNamespace]:
     return adapter, bot
 
 
-@pytest.fixture
-def webhook_context() -> tuple[Adapter, SimpleNamespace]:
-    return _webhook_context()
-
-
 def _webhook_request(
     adapter: Adapter,
     bot: SimpleNamespace,
@@ -109,8 +104,8 @@ def _webhook_request(
     )
 
 
-def test_webhook_signature_not_hex_returns_403(webhook_context):
-    adapter, bot = webhook_context
+def test_webhook_signature_not_hex_returns_403():
+    adapter, bot = _webhook_context()
     request = _webhook_request(adapter, bot, signature="not-hex")
 
     response = adapter._check_signature(bot, request)
@@ -120,14 +115,14 @@ def test_webhook_signature_not_hex_returns_403(webhook_context):
     assert response.content == "Invalid signature"
 
 
-def test_webhook_signature_accepts_fresh_signature(webhook_context):
-    adapter, bot = webhook_context
+def test_webhook_signature_accepts_fresh_signature():
+    adapter, bot = _webhook_context()
 
     assert adapter._check_signature(bot, _webhook_request(adapter, bot)) is None
 
 
-def test_webhook_signature_rejects_huge_timestamp_without_overflow(webhook_context):
-    adapter, bot = webhook_context
+def test_webhook_signature_rejects_huge_timestamp_without_overflow():
+    adapter, bot = _webhook_context()
 
     response = adapter._check_signature(
         bot, _webhook_request(adapter, bot, timestamp="9" * 400)
@@ -138,8 +133,8 @@ def test_webhook_signature_rejects_huge_timestamp_without_overflow(webhook_conte
     assert response.content == "Invalid signature timestamp"
 
 
-def test_webhook_signature_rejects_stale_timestamp(webhook_context):
-    adapter, bot = webhook_context
+def test_webhook_signature_rejects_stale_timestamp():
+    adapter, bot = _webhook_context()
     stale = str(int(time.time()) - 1000)
 
     response = adapter._check_signature(
@@ -151,8 +146,8 @@ def test_webhook_signature_rejects_stale_timestamp(webhook_context):
     assert response.content == "Invalid signature timestamp"
 
 
-def test_webhook_signature_rejects_non_integer_timestamp(webhook_context):
-    adapter, bot = webhook_context
+def test_webhook_signature_rejects_non_integer_timestamp():
+    adapter, bot = _webhook_context()
 
     response = adapter._check_signature(
         bot, _webhook_request(adapter, bot, timestamp="not-number")
@@ -163,8 +158,8 @@ def test_webhook_signature_rejects_non_integer_timestamp(webhook_context):
     assert response.content == "Invalid signature timestamp"
 
 
-def test_webhook_signature_rejects_non_ascii_header(webhook_context):
-    adapter, bot = webhook_context
+def test_webhook_signature_rejects_non_ascii_header():
+    adapter, bot = _webhook_context()
 
     response = adapter._check_signature(
         bot, _webhook_request(adapter, bot, signature="签名")
@@ -182,8 +177,8 @@ def test_empty_secret_does_not_hang():
         adapter._get_ed25519_key(bot)
 
 
-def test_webhook_verify_accepts_regular_plain_token(webhook_context):
-    adapter, bot = webhook_context
+def test_webhook_verify_accepts_regular_plain_token():
+    adapter, bot = _webhook_context()
     payload = type_validate_python(
         WebhookVerify,
         {
@@ -200,8 +195,8 @@ def test_webhook_verify_accepts_regular_plain_token(webhook_context):
     assert len(body["signature"]) == 128
 
 
-def test_webhook_verify_rejects_json_object_plain_token(webhook_context):
-    adapter, bot = webhook_context
+def test_webhook_verify_rejects_json_object_plain_token():
+    adapter, bot = _webhook_context()
     event_body = json.dumps(
         {"op": 0, "t": "GROUP_AT_MESSAGE_CREATE", "id": "EVENT", "d": {}}
     )
