@@ -1,13 +1,15 @@
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 
 from nonebot.compat import type_validate_python
-from nonebot.drivers import Request
+from nonebot.drivers import Request, Response
 import pytest
 
 from nonebot.adapters.qq import Adapter
 from nonebot.adapters.qq.event import MessageAuditPassEvent
+from nonebot.adapters.qq.exception import ActionFailed
 from nonebot.adapters.qq.models import WebhookVerify
 from nonebot.adapters.qq.store import AuditResultStore
 
@@ -72,20 +74,80 @@ async def test_timed_out_audit_fetch_does_not_remove_other_waiter():
     assert result.message_id == "MESSAGE"
 
 
-def test_webhook_signature_not_hex_returns_403():
-    adapter = Adapter.__new__(Adapter)
-    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
-    request = Request(
+def _webhook_request(
+    adapter: Adapter,
+    bot: SimpleNamespace,
+    *,
+    body: str = "{}",
+    timestamp: str | None = None,
+    signature: str | None = None,
+) -> Request:
+    timestamp = str(int(time.time())) if timestamp is None else timestamp
+    if signature is None:
+        signature = (
+            adapter._get_ed25519_key(bot).sign(f"{timestamp}{body}".encode()).hex()
+        )
+    return Request(
         "POST",
         "https://example.com/qq/webhook",
         headers={
-            "X-Signature-Ed25519": "not-hex",
-            "X-Signature-Timestamp": "1",
+            "X-Signature-Ed25519": signature,
+            "X-Signature-Timestamp": timestamp,
         },
-        content="{}",
+        content=body,
     )
 
+
+def test_webhook_signature_not_hex_returns_403():
+    adapter = Adapter.__new__(Adapter)
+    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+    request = _webhook_request(adapter, bot, signature="not-hex")
+
     response = adapter._check_signature(bot, request)
+
+    assert response is not None
+    assert response.status_code == 403
+
+
+def test_webhook_signature_accepts_fresh_signature():
+    adapter = Adapter.__new__(Adapter)
+    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+
+    assert adapter._check_signature(bot, _webhook_request(adapter, bot)) is None
+
+
+def test_webhook_signature_rejects_stale_timestamp():
+    adapter = Adapter.__new__(Adapter)
+    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+    stale = str(int(time.time()) - 1000)
+
+    response = adapter._check_signature(
+        bot, _webhook_request(adapter, bot, timestamp=stale)
+    )
+
+    assert response is not None
+    assert response.status_code == 403
+
+
+def test_webhook_signature_rejects_non_integer_timestamp():
+    adapter = Adapter.__new__(Adapter)
+    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+
+    response = adapter._check_signature(
+        bot, _webhook_request(adapter, bot, timestamp="not-number")
+    )
+
+    assert response is not None
+    assert response.status_code == 403
+
+
+def test_webhook_signature_rejects_non_ascii_header():
+    adapter = Adapter.__new__(Adapter)
+    bot = SimpleNamespace(bot_info=SimpleNamespace(secret="SECRET"))
+
+    response = adapter._check_signature(
+        bot, _webhook_request(adapter, bot, signature="签名")
+    )
 
     assert response is not None
     assert response.status_code == 403
@@ -132,3 +194,33 @@ def test_webhook_verify_rejects_json_object_plain_token():
     response = adapter._webhook_verify(bot, payload)
 
     assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_audit_result_store_bounds_pending_results():
+    store = AuditResultStore(max_pending=2)
+    store.add_result(_audit_event("A", "FIRST"))
+    store.add_result(_audit_event("B", "SECOND"))
+    store.add_result(_audit_event("C", "THIRD"))
+
+    with pytest.raises(asyncio.TimeoutError):
+        await store.fetch("A", timeout=0.01)
+    assert (await store.fetch("B")).message_id == "SECOND"
+    assert (await store.fetch("C")).message_id == "THIRD"
+
+    default_store = AuditResultStore()
+    for index in range(AuditResultStore.DEFAULT_MAX_PENDING + 10):
+        default_store.add_result(_audit_event(f"AUDIT_{index}", "M"))
+    assert len(default_store._pending) == AuditResultStore.DEFAULT_MAX_PENDING
+
+
+def test_action_failed_sets_adapter_name_and_falls_back_to_code():
+    error = ActionFailed(
+        Response(
+            400,
+            content=json.dumps({"err_code": None, "code": 40093001}),
+        )
+    )
+
+    assert error.code == 40093001
+    assert error.adapter_name == "qq"

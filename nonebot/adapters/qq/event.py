@@ -161,7 +161,10 @@ class Event(BaseEvent):
 
     @override
     def get_event_name(self) -> str:
-        return self.__type__
+        event_type = getattr(self, "__type__", None)
+        if isinstance(event_type, EventType):
+            return event_type.value
+        return str(event_type) if event_type is not None else "unknown"
 
     @override
     def get_event_description(self) -> str:
@@ -390,6 +393,10 @@ class MessageCreateEvent(GuildMessageEvent):
 @register_event_class
 class MessageDeleteEvent(NoticeEvent, MessageDelete):
     __type__ = EventType.MESSAGE_DELETE
+
+    @override
+    def get_user_id(self) -> str:
+        return self.op_user.id
 
     @override
     def get_session_id(self) -> str:
@@ -957,4 +964,5 @@ __all__ = [
     "ReadyEvent",
     "ResumedEvent",
     "SubscribeMessageStatusEvent",
+    "register_event_class",
 ]

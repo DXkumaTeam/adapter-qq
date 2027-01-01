@@ -26,6 +26,7 @@ from nonebot.adapters.qq.event import (
     GuildDeleteEvent,
     GuildUpdateEvent,
     InteractionCreateEvent,
+    MessageDeleteEvent,
     SubscribeMessageStatusEvent,
 )
 from nonebot.adapters.qq.models import (
@@ -666,3 +667,57 @@ def test_audio_channel_member_events_are_registered():
     assert enter.channel_type == 2
     assert enter.get_session_id() == "guild_GUILD_channel_CHANNEL_USER"
     assert exit_event.get_user_id() == "USER"
+
+
+def test_known_event_name_is_plain_string():
+    event = type_validate_python(GroupMessageCreateEvent, _group_message())
+
+    assert type(event.get_event_name()) is str
+    assert event.get_event_name() == "GROUP_MESSAGE_CREATE"
+
+
+def test_message_delete_event_uses_operator_user_id():
+    event = type_validate_python(
+        MessageDeleteEvent,
+        {
+            "event_id": "EVENT",
+            "message": {
+                "id": "MESSAGE",
+                "channel_id": "CHANNEL",
+                "guild_id": "GUILD",
+                "author": {"id": "AUTHOR"},
+            },
+            "op_user": {"id": "OPERATOR"},
+        },
+    )
+
+    assert event.get_user_id() == "OPERATOR"
+    assert event.get_session_id() == "guild_GUILD_channel_CHANNEL_OPERATOR"
+
+
+def test_missing_public_exports_are_available():
+    import nonebot.adapters.qq as qq
+    from nonebot.adapters.qq import event as event_module
+    from nonebot.adapters.qq.models import (
+        HelloData,
+        HTTPCallbackAck,
+        IdentifyData,
+        PlatImage,
+        ResumeData,
+        UploadPartItem,
+        WebhookVerifyData,
+    )
+    from nonebot.adapters.qq.models import guild as guild_models
+    from nonebot.adapters.qq.models import qq as qq_models
+
+    assert HTTPCallbackAck is not None
+    assert HelloData is not None
+    assert IdentifyData is not None
+    assert PlatImage is not None
+    assert ResumeData is not None
+    assert UploadPartItem is not None
+    assert WebhookVerifyData is not None
+    assert "UploadPartItem" in qq_models.__all__
+    assert "PlatImage" in guild_models.__all__
+    assert "register_event_class" in event_module.__all__
+    assert qq.register_event_class is event_module.register_event_class

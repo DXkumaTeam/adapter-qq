@@ -1,3 +1,4 @@
+import asyncio
 from base64 import b64encode, encodebytes
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -14,12 +15,14 @@ from nonebot.adapters.qq.config import BotInfo
 from nonebot.adapters.qq.event import (
     C2CMessageCreateEvent,
     C2CMsgReceiveEvent,
+    ForumPublishAuditResult,
     ForumThreadCreateEvent,
     GroupBotRecvScopeChangeEvent,
     GroupMessageCreateEvent,
     GroupMsgReceiveEvent,
     GuildMemberAddEvent,
     MessageReactionAddEvent,
+    OpenForumThreadCreateEvent,
 )
 from nonebot.adapters.qq.exception import (
     ActionFailed,
@@ -149,7 +152,7 @@ CHANNEL_RESPONSE = {
 def _upload_prepare_response() -> dict[str, Any]:
     return {
         "upload_id": "UPLOAD",
-        "block_size": "5",
+        "block_size": "4",
         "parts": [{"index": 0, "presigned_url": "https://upload/part"}],
         "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
     }
@@ -398,6 +401,26 @@ async def test_send_message_event_uses_message_scene_msg_idx(
     assert request.json["msg_id"] == "MESSAGE"
     assert request.json["msg_seq"] == 1
     assert request.json["message_reference"]["message_id"] == "REFIDX_CURRENT="
+
+    await bot.send(
+        event,
+        MessageSegment.reference("ROBOT1.0_OTHER", ignore_error=True) + "hi",
+    )
+    request = adapter.requests[-1]
+    assert request.json["message_reference"] == {
+        "message_id": "ROBOT1.0_OTHER",
+        "ignore_get_message_error": True,
+    }
+
+    await bot.send(
+        event,
+        MessageSegment.reference("", ignore_error=True) + "hi",
+    )
+    request = adapter.requests[-1]
+    assert request.json["message_reference"] == {
+        "message_id": "REFIDX_CURRENT=",
+        "ignore_get_message_error": True,
+    }
 
 
 @pytest.mark.asyncio
@@ -2181,12 +2204,12 @@ async def test_chunk_part_uses_part_block_size():
     bot, adapter = create_bot(
         {
             "upload_id": "UPLOAD",
-            "block_size": len(data),
+            "block_size": "1",
             "parts": [
                 {
                     "index": 0,
                     "presigned_url": "https://upload/part",
-                    "block_size": 5,
+                    "block_size": len(data),
                 }
             ],
             "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
@@ -2200,7 +2223,7 @@ async def test_chunk_part_uses_part_block_size():
         for request in adapter.requests
         if request.url.path.endswith("/upload_part_finish")
     )
-    assert finish_request.json["block_size"] == "5"
+    assert finish_request.json["block_size"] == str(len(data))
 
 
 @pytest.mark.asyncio
@@ -3447,3 +3470,365 @@ async def test_put_interaction_code_is_optional():
 
     await bot.put_interaction(interaction_id="INTERACTION", code=2)
     assert adapter.requests[-1].json == {"code": 2}
+
+
+@pytest.mark.asyncio
+async def test_send_to_c2c_validates_media_options_before_upload():
+    large = MessageSegment.file_image(b"x" * 5_000_001)
+
+    bot, adapter = create_bot()
+    with pytest.raises(MessageSegmentConflict, match="is_wakeup"):
+        await bot.send_to_c2c(openid="USER", message=large, msg_id="M", is_wakeup=True)
+    assert adapter.requests == []
+
+    bot, adapter = create_bot()
+    with pytest.raises(ValueError, match="二选一"):
+        await bot.send_to_c2c(openid="USER", message=large, msg_id="M", event_id="E")
+    assert adapter.requests == []
+
+    bot, adapter = create_bot()
+    with pytest.raises(ValueError, match="msg_type=0/2"):
+        await bot.send_to_c2c(
+            openid="USER",
+            message=large,
+            suggest_prompt=[SuggestPrompt(text="继续")],
+        )
+    assert adapter.requests == []
+
+
+@pytest.mark.asyncio
+async def test_send_to_group_validates_msg_id_event_id_before_upload():
+    bot, adapter = create_bot()
+
+    with pytest.raises(ValueError, match="二选一"):
+        await bot.send_to_group(
+            group_openid="GROUP",
+            message=MessageSegment.file_image(b"x" * 5_000_001),
+            msg_id="M",
+            event_id="E",
+        )
+    assert adapter.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["channel", "dms"])
+@pytest.mark.parametrize(
+    ("message", "segment_type"),
+    [
+        (
+            MessageSegment.markdown("a") + MessageSegment.markdown("b"),
+            "markdown",
+        ),
+        (
+            MessageSegment.image("https://e/a.png")
+            + MessageSegment.image("https://e/b.png"),
+            "image",
+        ),
+        (
+            MessageSegment.file_image(b"a") + MessageSegment.file_image(b"b"),
+            "file_image",
+        ),
+        (
+            MessageSegment.embed(MessageEmbed(prompt="a"))
+            + MessageSegment.embed(MessageEmbed(prompt="b")),
+            "embed",
+        ),
+    ],
+)
+async def test_guild_send_rejects_duplicate_segments(target, message, segment_type):
+    bot, _ = create_bot()
+
+    kwargs = {"channel_id": "CHANNEL"} if target == "channel" else {"guild_id": "GUILD"}
+    sender = bot.send_to_channel if target == "channel" else bot.send_to_dms
+    with pytest.raises(MessageSegmentConflict, match=f"多个 {segment_type}"):
+        await sender(message=message, **kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "expected_type"),
+    [
+        (
+            MessageSegment.text("  ") + MessageSegment.markdown("**hi**"),
+            2,
+        ),
+        (
+            MessageSegment.text("  ") + MessageSegment.card(_card()),
+            8,
+        ),
+        (
+            MessageSegment.text("  ") + MessageSegment.input_notify(InputNotify()),
+            6,
+        ),
+    ],
+)
+async def test_c2c_blank_text_does_not_conflict_with_exclusive_content(
+    message, expected_type
+):
+    bot, adapter = create_bot()
+
+    await bot.send_to_c2c(openid="USER", message=message)
+
+    data = adapter.requests[-1].json
+    assert data["msg_type"] == expected_type
+    assert "content" not in data
+
+
+@pytest.mark.asyncio
+async def test_ark_data_falls_back_when_text_is_whitespace():
+    bot, adapter = create_bot()
+    message = Message.from_qq_message(
+        QQMessage(
+            id="1",
+            content="",
+            timestamp="2024-01-01T00:00:00+00:00",
+            message_type=3,
+            ark_data={"prompt": "卡片摘要", "ark_name": "小程序"},
+        )
+    ) + MessageSegment.text("  ")
+
+    await bot.send_to_c2c(openid="USER", message=message)
+
+    assert adapter.requests[-1].json["content"] == "卡片摘要"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("ark_data", "expected"),
+    [
+        ({"ark_name": "小程序"}, "[小程序]"),
+        ({"ark_type": "miniapp"}, "[miniapp]"),
+        ({}, "[卡片]"),
+    ],
+)
+async def test_minimal_ark_data_always_produces_content(ark_data, expected):
+    bot, adapter = create_bot()
+    message = Message.from_qq_message(
+        QQMessage(
+            id="1",
+            content="",
+            timestamp="2024-01-01T00:00:00+00:00",
+            message_type=3,
+            ark_data=ark_data,
+        )
+    )
+
+    await bot.send_to_c2c(openid="USER", message=message)
+
+    assert adapter.requests[-1].json["content"] == expected
+
+
+@pytest.mark.asyncio
+async def test_upload_parts_sorts_indexes_and_slices_by_part_size():
+    bot, _ = create_bot()
+    prepare = type_validate_python(
+        PostC2CFilesPrepareReturn,
+        {
+            "upload_id": "UPLOAD",
+            "block_size": "2",
+            "parts": [
+                {"index": 1, "presigned_url": "https://upload/1"},
+                {"index": 0, "presigned_url": "https://upload/0"},
+            ],
+            "upload_config": {"concurrency": 2, "retry_timeout": 5, "retry_delay": 1},
+        },
+    )
+    seen: dict[int, tuple[str, bytes]] = {}
+
+    async def make_part(index, url, data, semaphore, config):
+        seen[index] = (url, data)
+
+    await bot._upload_parts(prepare, b"abcd", make_part)
+
+    assert seen == {
+        0: ("https://upload/0", b"ab"),
+        1: ("https://upload/1", b"cd"),
+    }
+
+
+@pytest.mark.asyncio
+async def test_upload_parts_treats_zero_concurrency_as_one():
+    bot, _ = create_bot()
+    prepare = type_validate_python(
+        PostC2CFilesPrepareReturn,
+        {
+            "upload_id": "UPLOAD",
+            "block_size": "2",
+            "parts": [{"index": 0, "presigned_url": "https://upload/0"}],
+            "upload_config": {"concurrency": 0, "retry_timeout": 5, "retry_delay": 1},
+        },
+    )
+    seen: list[int] = []
+
+    async def make_part(index, url, data, semaphore, config):
+        seen.append(index)
+
+    await asyncio.wait_for(bot._upload_parts(prepare, b"ab", make_part), timeout=1)
+    assert seen == [0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("parts", "error"),
+    [
+        ([{"index": 1, "presigned_url": "https://upload/1"}], "index"),
+        (
+            [
+                {"index": 0, "presigned_url": "https://upload/0"},
+                {"index": 0, "presigned_url": "https://upload/0"},
+            ],
+            "index",
+        ),
+        (
+            [
+                {
+                    "index": 0,
+                    "presigned_url": "https://upload/0",
+                    "block_size": "2",
+                },
+                {
+                    "index": 1,
+                    "presigned_url": "https://upload/1",
+                    "block_size": "bad",
+                },
+            ],
+            "block_size",
+        ),
+        (
+            [
+                {
+                    "index": 0,
+                    "presigned_url": "https://upload/0",
+                    "block_size": "2",
+                },
+                {
+                    "index": 1,
+                    "presigned_url": "https://upload/1",
+                    "block_size": "1",
+                },
+            ],
+            "不一致",
+        ),
+    ],
+)
+async def test_upload_parts_validates_before_starting_tasks(parts, error):
+    bot, _ = create_bot()
+    prepare = type_validate_python(
+        PostC2CFilesPrepareReturn,
+        {
+            "upload_id": "UPLOAD",
+            "block_size": "2",
+            "parts": parts,
+            "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
+        },
+    )
+    started: list[int] = []
+
+    async def make_part(index, url, data, semaphore, config):
+        started.append(index)
+
+    with pytest.raises(ValueError, match=error):
+        await bot._upload_parts(prepare, b"abcd", make_part)
+    await asyncio.sleep(0)
+    assert started == []
+
+
+@pytest.mark.asyncio
+async def test_base64_string_over_direct_limit_uses_chunked_upload():
+    data = b"x" * 5_000_001
+    encoded = b64encode(data).decode()
+    bot, adapter = create_bot(
+        {
+            "upload_id": "UPLOAD",
+            "block_size": str(len(data)),
+            "parts": [{"index": 0, "presigned_url": "https://upload/part"}],
+            "upload_config": {"concurrency": 1, "retry_timeout": 5, "retry_delay": 1},
+            "file_info": "INFO",
+        }
+    )
+
+    await bot.send_to_c2c(
+        openid="USER", message=Message(MessageSegment.file_image(encoded))
+    )
+
+    paths = [request.url.path for request in adapter.requests]
+    assert any(path.endswith("/upload_prepare") for path in paths)
+    assert any(path.endswith("/upload_part_finish") for path in paths)
+    put_request = next(
+        request for request in adapter.requests if request.method == "PUT"
+    )
+    assert put_request.content == data
+    merge_request = next(
+        request for request in adapter.requests if request.url.path.endswith("/files")
+    )
+    assert merge_request.json["upload_id"] == "UPLOAD"
+    assert "file_data" not in merge_request.json
+
+
+@pytest.mark.asyncio
+async def test_send_rejects_forum_audit_and_open_forum_as_passive_reply():
+    bot, _ = create_bot(GUILD_MESSAGE_RESPONSE)
+    audit_event = type_validate_python(
+        ForumPublishAuditResult,
+        {
+            "event_id": "EVENT",
+            "guild_id": "GUILD",
+            "channel_id": "CHANNEL",
+            "author_id": "USER",
+            "thread_id": "THREAD",
+            "post_id": "POST",
+            "reply_id": "REPLY",
+            "type": 1,
+            "result": 0,
+            "err_msg": "",
+        },
+    )
+    open_forum_event = type_validate_python(
+        OpenForumThreadCreateEvent,
+        {
+            "event_id": "EVENT",
+            "guild_id": "GUILD",
+            "channel_id": "CHANNEL",
+            "author_id": "USER",
+        },
+    )
+
+    for event in (audit_event, open_forum_event):
+        with pytest.raises(RuntimeError, match="Event cannot be replied to"):
+            await bot.send(event=event, message="hi")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method_name", ["post_messages", "post_dms_messages"])
+async def test_guild_post_messages_requires_content_field(method_name):
+    bot, _ = create_bot(GUILD_MESSAGE_RESPONSE)
+    sender = getattr(bot, method_name)
+    kwargs = (
+        {"channel_id": "CHANNEL"}
+        if method_name == "post_messages"
+        else {"guild_id": "GUILD"}
+    )
+
+    with pytest.raises(ValueError, match="至少需要一个内容字段"):
+        await sender(**kwargs)
+    with pytest.raises(ValueError, match="至少需要一个内容字段"):
+        await sender(content="  ", **kwargs)
+
+
+def test_handle_response_falls_back_to_code_when_err_code_is_null():
+    bot, _ = create_bot()
+
+    with pytest.raises(ActionFailed) as exc_info:
+        bot._handle_response(
+            Response(200, content='{"err_code": null, "code": 40093001}')
+        )
+
+    assert exc_info.value.code == 40093001
+
+
+def test_handle_response_falls_back_to_code_when_err_code_is_null_ok():
+    bot, _ = create_bot()
+
+    assert bot._handle_response(Response(200, content='{"err_code": null}')) == {
+        "err_code": None
+    }

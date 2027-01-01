@@ -8,6 +8,7 @@ from nonebot.adapters.qq.models import (
     ButtonInteraction,
     ButtonInteractionContent,
     ButtonInteractionData,
+    GetGuildRolesReturn,
     InlineKeyboard,
     InlineKeyboardRow,
     Member,
@@ -288,3 +289,17 @@ def test_dms_create_time_accepts_numeric_string():
         },
     )
     assert dms.create_time.timestamp() == pytest.approx(1642545606.0)
+
+
+def test_guild_roles_return_keeps_role_num_limit_string():
+    result = type_validate_python(
+        GetGuildRolesReturn,
+        {"guild_id": "GUILD", "roles": [], "role_num_limit": "30"},
+    )
+    assert result.role_num_limit == "30"
+
+    numeric = type_validate_python(
+        GetGuildRolesReturn,
+        {"guild_id": "GUILD", "roles": [], "role_num_limit": 30},
+    )
+    assert numeric.role_num_limit == "30"

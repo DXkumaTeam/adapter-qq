@@ -45,8 +45,8 @@ def get_trace_id(response: Response, body: Any = _BODY_UNSET) -> str | None:
 
 
 class QQAdapterException(AdapterException):
-    def __init__(self):
-        super().__init__("qq")
+    def __init__(self, *args: object):
+        super().__init__("qq", *args)
 
 
 class NoLogException(BaseNoLogException, QQAdapterException):
@@ -65,6 +65,7 @@ class ActionFailed(BaseActionFailed, QQAdapterException):
             parsed = parse_json_body(response.content)
         if isinstance(parsed, dict):
             self.body = parsed
+        super().__init__(response)
 
     @property
     def status_code(self) -> int:
@@ -74,7 +75,10 @@ class ActionFailed(BaseActionFailed, QQAdapterException):
     def code(self) -> int | None:
         if self.body is None:
             return None
-        return self.body.get("err_code", self.body.get("code", None))
+        code = self.body.get("err_code")
+        if code is None:
+            code = self.body.get("code")
+        return code
 
     @property
     def message(self) -> str | None:
