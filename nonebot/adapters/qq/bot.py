@@ -162,8 +162,7 @@ from .models import (
     WhitelistUsersReturn,
 )
 from .models import Message as GuildMessage
-from .models.qq import _normalize_group_sources
-from .utils import API, exclude_none, log
+from .utils import API, exclude_none, log, resolve_group_sources
 
 if TYPE_CHECKING:
     from .adapter import Adapter
@@ -1942,10 +1941,12 @@ class Bot(BaseBot):
     ) -> PanelReturn:
         user_openids = user_openids or None
         group_openids = group_openids or None
-        if user_openids and scope != "c2c":
-            raise ValueError("user_openids 仅适用于 c2c 场景")
-        if group_openids and scope != "group":
-            raise ValueError("group_openids 仅适用于 group 场景")
+        for allowed_scope, field_name, openids in (
+            ("c2c", "user_openids", user_openids),
+            ("group", "group_openids", group_openids),
+        ):
+            if openids and scope != allowed_scope:
+                raise ValueError(f"{field_name} 仅适用于 {allowed_scope} 场景")
         if target_type not in (None, "all", "specific"):
             raise ValueError("target_type 只能为 all 或 specific")
         if scope in ("channel", "dm") and target_type == "specific":
@@ -4146,7 +4147,7 @@ class Bot(BaseBot):
         expire_at: str | None = None,
         remark: str | None = None,
     ) -> JoinApprovalStrategyReturn:
-        group_openids, group_ids = _normalize_group_sources(group_openids, group_ids)
+        group_openids, group_ids = resolve_group_sources(group_openids, group_ids)
         if remark is not None and len(remark) > 255:
             raise ValueError("remark 不能超过 255 个字符")
         request = Request(

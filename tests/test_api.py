@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 from nonebot.compat import model_dump, type_validate_python
 from nonebot.drivers import URL, Request, Response
@@ -2509,10 +2509,13 @@ async def test_post_panel_validates_target():
         await bot.post_panel(scope="channel", panel=Panel(), user_openids=["U"])
     with pytest.raises(ValueError, match="target_type"):
         await bot.post_panel(
-            scope="c2c", panel=Panel(), target_type="", user_openids=["U"]
+            scope="c2c",
+            panel=Panel(),
+            target_type=cast(Any, ""),
+            user_openids=["U"],
         )
     with pytest.raises(ValueError, match="target_type"):
-        await bot.post_panel(scope="c2c", panel=Panel(), target_type="bogus")
+        await bot.post_panel(scope="c2c", panel=Panel(), target_type=cast(Any, "bogus"))
     with pytest.raises(ValueError, match="仅适用于"):
         await bot.post_panel(
             scope="group",
