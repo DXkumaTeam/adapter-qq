@@ -1,10 +1,11 @@
 from datetime import datetime, time, timedelta, timezone
-from typing import Any, Literal, TypeAlias, TypeVar
+from typing import Any, Literal, TypeAlias
 from urllib.parse import urlparse
 
 from nonebot.compat import PYDANTIC_V2, ConfigDict, field_validator
 from pydantic import BaseModel, Field
 
+from ..utils import normalize_group_list, resolve_group_sources
 from ._compat import after_model_validator
 
 GroupMemberRole: TypeAlias = Literal["member", "admin", "owner"]
@@ -492,31 +493,6 @@ class SubscribeMsgTemplateResult(BaseModel):
     update_ts: int | None = None
 
 
-_GroupIdT = TypeVar("_GroupIdT")
-
-
-def _normalize_group_list(value: Any) -> Any:
-    """把空列表/空元组视为未传，其余原样交给 pydantic 校验。"""
-    if isinstance(value, (list, tuple)):
-        return list(value) or None
-    return value
-
-
-def _normalize_group_sources(
-    group_openids: list[str] | None,
-    group_ids: list[_GroupIdT] | None,
-) -> tuple[list[str] | None, list[_GroupIdT] | None]:
-    """把空列表视为未传，并校验 group_openids/group_ids 二选一与数量上限。"""
-    group_openids = _normalize_group_list(group_openids)
-    group_ids = _normalize_group_list(group_ids)
-    if (group_openids is None) == (group_ids is None):
-        raise ValueError("group_openids 与 group_ids 必须二选一")
-    groups = group_openids if group_openids is not None else group_ids
-    if groups is not None and len(groups) > 100:
-        raise ValueError("group_openids/group_ids 最多 100 个")
-    return group_openids, group_ids
-
-
 class GroupAction(BaseModel):
     op: Literal["add", "del"]
     group_openids: list[str] | None = None
@@ -525,13 +501,13 @@ class GroupAction(BaseModel):
     @field_validator("group_openids", "group_ids", mode="before")
     @classmethod
     def normalize_empty_group_list(cls, v: Any):
-        return _normalize_group_list(v)
+        return normalize_group_list(v)
 
     @after_model_validator
     def check_groups(self):
         # pydantic v1 的 after validator 不能改写字段，
         # 空列表归一化由 before validator 完成
-        _normalize_group_sources(self.group_openids, self.group_ids)
+        resolve_group_sources(self.group_openids, self.group_ids)
         return self
 
 
