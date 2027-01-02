@@ -518,12 +518,12 @@ _RFC3339_RE = re.compile(
     r"(?P<date>\d{4}-\d{2}-\d{2})[Tt ]"
     r"(?P<time>\d{2}:\d{2}:\d{2})"
     r"(?:\.(?P<fraction>\d+))?"
-    r"(?P<tz>[Zz]|[+-]\d{2}:\d{2})?"
+    r"(?P<tz>[Zz]|[+-]\d{2}:\d{2}(?::\d{2}(?:\.(?P<tz_fraction>\d+))?)?)?"
 )
 
 
 def _parse_rfc3339(value: str) -> datetime:
-    """解析 RFC3339 日期时间，兼容 Python 3.10 的 Z 与任意精度小数秒。"""
+    """解析 RFC3339 日期时间，兼容 Python 3.10 的 Z、小数秒与秒级时区偏移。"""
     match = _RFC3339_RE.fullmatch(value)
     if match is None:
         raise ValueError(f"invalid RFC3339 datetime: {value!r}")
@@ -533,7 +533,12 @@ def _parse_rfc3339(value: str) -> datetime:
         normalized += f".{fraction[:6].ljust(6, '0')}"
     tz = match.group("tz")
     if tz:
-        normalized += "+00:00" if tz in ("Z", "z") else tz
+        if tz in ("Z", "z"):
+            normalized += "+00:00"
+        else:
+            if tz_fraction := match.group("tz_fraction"):
+                tz = f"{tz.split('.', 1)[0]}.{tz_fraction[:6].ljust(6, '0')}"
+            normalized += tz
     return datetime.fromisoformat(normalized)
 
 
@@ -1935,15 +1940,19 @@ class Bot(BaseBot):
         user_openids: list[str] | None = None,
         group_openids: list[str] | None = None,
     ) -> PanelReturn:
-        for openids in (user_openids, group_openids):
-            if openids is not None and len(openids) > 20:
-                raise ValueError("openid 列表每次不能超过 20 个")
-        if scope in ("channel", "dm") and target_type == "specific":
-            raise ValueError("channel/dm 场景仅支持 target_type=all")
+        user_openids = user_openids or None
+        group_openids = group_openids or None
         if user_openids and scope != "c2c":
             raise ValueError("user_openids 仅适用于 c2c 场景")
         if group_openids and scope != "group":
             raise ValueError("group_openids 仅适用于 group 场景")
+        if target_type not in (None, "all", "specific"):
+            raise ValueError("target_type 只能为 all 或 specific")
+        if scope in ("channel", "dm") and target_type == "specific":
+            raise ValueError("channel/dm 场景仅支持 target_type=all")
+        for openids in (user_openids, group_openids):
+            if openids is not None and len(openids) > 20:
+                raise ValueError("openid 列表每次不能超过 20 个")
         if target_type != "specific" and (user_openids or group_openids):
             if target_type == "all":
                 raise ValueError("target_type=all 时不能提供 openid 列表")

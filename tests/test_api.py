@@ -2493,7 +2493,7 @@ def test_keyboard_limits_rows_and_buttons():
 
 @pytest.mark.asyncio
 async def test_post_panel_validates_target():
-    bot, _ = create_bot()
+    bot, adapter = create_bot({"panel_id": "PANEL"})
 
     with pytest.raises(ValueError, match="必须提供"):
         await bot.post_panel(scope="c2c", panel=Panel(), target_type="specific")
@@ -2511,6 +2511,34 @@ async def test_post_panel_validates_target():
         await bot.post_panel(
             scope="c2c", panel=Panel(), target_type="", user_openids=["U"]
         )
+    with pytest.raises(ValueError, match="target_type"):
+        await bot.post_panel(scope="c2c", panel=Panel(), target_type="bogus")
+    with pytest.raises(ValueError, match="仅适用于"):
+        await bot.post_panel(
+            scope="group",
+            panel=Panel(),
+            user_openids=[f"U{i}" for i in range(21)],
+        )
+    with pytest.raises(ValueError, match="仅适用于"):
+        await bot.post_panel(
+            scope="channel",
+            panel=Panel(),
+            target_type="specific",
+            group_openids=["G"],
+        )
+    with pytest.raises(ValueError, match="仅适用于"):
+        await bot.post_panel(
+            scope="c2c", panel=Panel(), target_type=None, group_openids=["G"]
+        )
+
+    await bot.post_panel(
+        scope="group", panel=Panel(), target_type="all", user_openids=[]
+    )
+    assert adapter.requests[-1].json == {
+        "scope": "group",
+        "target_type": "all",
+        "panel": {},
+    }
 
 
 @pytest.mark.asyncio
@@ -3181,6 +3209,12 @@ def test_group_action_requires_single_group_source_within_limit():
     reverse = GroupAction(op="del", group_openids=[], group_ids=[1])
     assert reverse.group_openids is None
     assert model_dump(reverse, exclude_none=True) == {"op": "del", "group_ids": [1]}
+    tuple_action = GroupAction(op="add", group_openids=("GROUP",), group_ids=())
+    assert tuple_action.group_ids is None
+    assert model_dump(tuple_action, exclude_none=True) == {
+        "op": "add",
+        "group_openids": ["GROUP"],
+    }
 
 
 def test_panel_item_and_remark_limits():
@@ -3579,6 +3613,42 @@ async def test_mute_validates_rfc3339_and_handles_z_suffix():
         ],
     )
     assert adapter.requests[-1].json["members"][0]["mute_expire_at"] == nano_near
+
+    lower_z = (
+        (datetime.now(timezone.utc) + timedelta(days=29))
+        .isoformat()
+        .replace("+00:00", "z")
+    )
+    await bot.set_group_members_mute(
+        group_id="GROUP",
+        members=[
+            SetMemberMuteState(op="add", member_openid="U", mute_expire_at=lower_z)
+        ],
+    )
+    assert adapter.requests[-1].json["members"][0]["mute_expire_at"] == lower_z
+
+    offset = timezone(timedelta(seconds=30))
+    offset_future = datetime.now(offset) + timedelta(days=31)
+    with pytest.raises(ValueError, match="30 天"):
+        await bot.set_group_members_mute(
+            group_id="GROUP",
+            members=[
+                SetMemberMuteState(
+                    op="add", member_openid="U", mute_expire_at=offset_future
+                )
+            ],
+        )
+    offset_near = datetime.now(offset) + timedelta(days=29)
+    await bot.set_group_members_mute(
+        group_id="GROUP",
+        members=[
+            SetMemberMuteState(op="add", member_openid="U", mute_expire_at=offset_near)
+        ],
+    )
+    assert (
+        adapter.requests[-1].json["members"][0]["mute_expire_at"]
+        == offset_near.isoformat()
+    )
 
     with pytest.raises(ValueError, match="RFC3339"):
         await bot.set_group_members_mute(
